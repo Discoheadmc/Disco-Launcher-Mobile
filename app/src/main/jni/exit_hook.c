@@ -22,6 +22,7 @@ void create_sdl_dlopen_hooks(bytehook_hook_all_fn bytehook_hook_all_p);
 typedef void (*exit_func)(int);
 
 static void custom_exit(int code) {
+    __android_log_print(ANDROID_LOG_INFO, "DiscoJLI", "custom_exit called with code=%d (tripped=%d)", code, (int) exit_tripped);
     // If the exit was already done (meaning it is recursive or from a different thread), pass the call through
     if(exit_tripped) {
         BYTEHOOK_CALL_PREV(custom_exit, exit_func, code);

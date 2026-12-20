@@ -121,7 +121,9 @@ static void abort_waiter_setup() {
 }
 
 static jint launchJVM(int margc, char** margv) {
+   __android_log_print(ANDROID_LOG_INFO, "DiscoJLI", "launchJVM: entering (argc=%d)", margc);
    void* libjli = dlopen("libjli.so", RTLD_LAZY | RTLD_GLOBAL);
+   __android_log_print(ANDROID_LOG_INFO, "DiscoJLI", "launchJVM: dlopen libjli -> %p (%s)", libjli, libjli ? "ok" : dlerror());
    struct sigaction clean_sa;
    memset(&clean_sa, 0, sizeof (struct sigaction));
 
@@ -155,6 +157,7 @@ static jint launchJVM(int margc, char** margv) {
    }
 
    LOG_TO_D("Calling JLI_Launch");
+   __android_log_print(ANDROID_LOG_INFO, "DiscoJLI", "launchJVM: calling JLI_Launch=%p", (void *) pJLI_Launch);
 
    return pJLI_Launch(margc, margv,
                    0, NULL, // sizeof(const_jargs) / sizeof(char *), const_jargs,

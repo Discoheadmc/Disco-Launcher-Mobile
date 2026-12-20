@@ -93,5 +93,12 @@ dependencies {
     // Native hooking library used by the runtime's exit hook (prefab package for ndkBuild).
     implementation("com.bytedance:bytehook:1.0.10")
 
+    // GPL-3.0 runtime natives (Zalith Launcher 2 `libs/`, see NOTICE):
+    // LWJGL Android fork natives (packaged as APK assets), SDL and OpenAL jni libs.
+    implementation(files("libs/lwjgl-3.3.3-natives-release.aar"))
+    implementation(files("libs/lwjgl-3.4.1-natives-release.aar"))
+    implementation(files("libs/SDL-release.aar"))
+    implementation(files("libs/openal-soft-release.aar"))
+
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

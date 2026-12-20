@@ -6,9 +6,14 @@ import com.discocock.launcher.util.LauncherPaths
 import com.discocock.launcher.util.NetFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -20,6 +25,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Metadata stored next to an installed version, consumed by the launch flow. */
 @Serializable
@@ -45,7 +51,9 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
 
     /**
      * Installs a vanilla version: client jar, libraries and (optionally) assets.
-     * Inherits-from (modded) versions come with the mod-loader milestone.
+     * Libraries and assets are fetched in parallel (small files dominate, so
+     * latency — not bandwidth — is the bottleneck). Already-downloaded files are
+     * verified by size/content hash and skipped, so a stopped install resumes.
      */
     suspend fun installVanilla(
         versionId: String,
@@ -67,28 +75,42 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
                 ?: throw IOException("Sürüm JSON'unda client jar bağlantısı yok")
             val clientSize = clientDownload?.get("size")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
             val clientJar = File(versionDir, "$versionId.jar")
-            _progress.value = Progress.Working("Client jar", 1, 3)
+            _progress.value = Progress.Working("Client jar", 0, 1)
             if (!(clientJar.exists() && clientSize > 0L && clientJar.length() == clientSize)) {
-                NetFiles.download(clientUrl, clientJar) { _, _ ->
-                    _progress.value = Progress.Working("Client jar indiriliyor", 1, 3)
+                NetFiles.download(clientUrl, clientJar) { downloaded, total ->
+                    val totalBytes = if (total > 0) total else clientSize
+                    if (totalBytes > 0) {
+                        val pct = (downloaded * 100 / totalBytes).toInt()
+                        _progress.value = Progress.Working("Client jar indiriliyor", pct, 100)
+                    }
                 }
             }
 
-            // 2. Libraries (artifact jars only; natives land with the runtime milestone)
+            // 2. Libraries (artifact jars only; native libs come from the bundled LWJGL fork)
             val libraries = versionJson["libraries"]?.jsonArray ?: JsonArray(emptyList())
             val applicable = libraries.filter { allowedOnLinux(it.jsonObject["rules"] as? JsonArray) }
-            var libIndex = 0
+            val libJobs = mutableListOf<Pair<String, File>>()
+            val seenLibs = HashSet<String>()
+            var libExisting = 0
             for (lib in applicable) {
-                libIndex++
-                _progress.value = Progress.Working("Kütüphaneler", libIndex, applicable.size)
                 val artifact = lib.jsonObject["downloads"]?.jsonObject?.get("artifact")?.jsonObject
                 val libUrl = artifact?.get("url")?.jsonPrimitive?.content
                 val libPath = artifact?.get("path")?.jsonPrimitive?.content
-                if (libUrl.isNullOrBlank() || libPath.isNullOrBlank()) continue
+                if (libUrl.isNullOrBlank() || libPath.isNullOrBlank() || !seenLibs.add(libPath)) {
+                    libExisting++
+                    continue
+                }
                 val dest = File(paths.librariesDir, libPath)
                 val libSize = artifact["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-                if (dest.exists() && dest.length() > 0L && (libSize == 0L || dest.length() == libSize)) continue
-                NetFiles.download(libUrl, dest)
+                if (dest.exists() && dest.length() > 0L && (libSize == 0L || dest.length() == libSize)) {
+                    libExisting++
+                    continue
+                }
+                libJobs += libUrl to dest
+            }
+            _progress.value = Progress.Working("Kütüphaneler", libExisting, applicable.size)
+            downloadAll(libJobs, libExisting, applicable.size) { done ->
+                _progress.value = Progress.Working("Kütüphaneler", done, applicable.size)
             }
 
             // 3. Assets (hash-addressed, from resources.download.minecraft.net)
@@ -102,21 +124,34 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
                 if (!assetIndexUrl.isNullOrBlank()) {
                     val indexFile = File(paths.assetsDir, "indexes/$assetIndexId.json")
                     if (!indexFile.exists() || indexFile.length() == 0L) {
+                        _progress.value = Progress.Working("Varlık dizini", 0, 1)
                         NetFiles.download(assetIndexUrl, indexFile)
                     }
                     val objects = json.parseToJsonElement(indexFile.readText())
                         .jsonObject["objects"]?.jsonObject
                     val entries = objects?.values?.toList() ?: emptyList()
-                    var assetIndex = 0
+                    val assetJobs = mutableListOf<Pair<String, File>>()
+                    val seenHashes = HashSet<String>()
+                    var existing = 0
                     for (entry in entries) {
-                        assetIndex++
                         val hash = entry.jsonObject["hash"]?.jsonPrimitive?.content ?: continue
-                        val dest = File(paths.assetsDir, "objects/${hash.take(2)}/$hash")
-                        if (dest.exists() && dest.length() > 0L) continue
-                        if (assetIndex % 25 == 0 || assetIndex == entries.size) {
-                            _progress.value = Progress.Working("Varlıklar", assetIndex, entries.size)
+                        if (!seenHashes.add(hash)) {
+                            existing++
+                            continue
                         }
-                        NetFiles.download("https://resources.download.minecraft.net/${hash.take(2)}/$hash", dest)
+                        val dest = File(paths.assetsDir, "objects/${hash.take(2)}/$hash")
+                        if (dest.exists() && dest.length() > 0L) {
+                            existing++
+                            continue
+                        }
+                        assetJobs += "https://resources.download.minecraft.net/${hash.take(2)}/$hash" to dest
+                    }
+                    val total = entries.size
+                    _progress.value = Progress.Working("Varlıklar", existing, total)
+                    downloadAll(assetJobs, existing, total) { done ->
+                        if (done % 10 == 0 || done == total) {
+                            _progress.value = Progress.Working("Varlıklar", done, total)
+                        }
                     }
                 }
             }
@@ -133,6 +168,26 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
             )
             Result.failure(e)
         }
+    }
+
+    /** Bounded-concurrency downloads; [onProgress] receives the completed count and is thread-safe. */
+    private suspend fun downloadAll(
+        items: List<Pair<String, File>>,
+        alreadyDone: Int,
+        total: Int,
+        onProgress: (Int) -> Unit,
+    ) = coroutineScope {
+        if (items.isEmpty()) return@coroutineScope
+        val semaphore = Semaphore(PARALLEL_DOWNLOADS)
+        val done = AtomicInteger(alreadyDone)
+        items.map { (url, dest) ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    NetFiles.download(url, dest)
+                    onProgress(done.incrementAndGet())
+                }
+            }
+        }.awaitAll()
     }
 
     suspend fun installedInfo(versionId: String): InstalledVersionInfo? = withContext(Dispatchers.IO) {
@@ -158,5 +213,9 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
             }
         }
         return allowed
+    }
+
+    companion object {
+        private const val PARALLEL_DOWNLOADS = 8
     }
 }

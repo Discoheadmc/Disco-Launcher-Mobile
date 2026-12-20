@@ -64,13 +64,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.discocock.launcher.DiscoApplication
+import com.discocock.launcher.GameActivity
 import com.discocock.launcher.data.Account
 import com.discocock.launcher.data.Instance
 import com.discocock.launcher.game.DownloadManager
 import com.discocock.launcher.game.GameInstaller
 import com.discocock.launcher.game.GameLauncher
 import com.discocock.launcher.game.InstalledRuntime
-import com.discocock.launcher.game.JvmCommandBuilder
 import com.discocock.launcher.game.RuntimeManager
 import com.discocock.launcher.net.ManifestVersion
 import com.discocock.launcher.ui.AccountAvatar
@@ -130,7 +130,7 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
     var showLog by remember { mutableStateOf(false) }
 
     fun quickLaunch(instance: Instance) {
-        scope.launch { launchHomeInstance(container, instance) { msg -> launchError = msg } }
+        scope.launch { launchHomeInstance(context, container, instance) { msg -> launchError = msg } }
     }
 
     Column(
@@ -236,7 +236,6 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                         showCreateDialog = false
                         // Zorunlu kurulum — arka planda çalışır, ekran değişse de sürer
                         container.downloads.installVersion(versionId)
-                        container.downloads.ensureRuntime()
                     }
                 }
             },
@@ -247,7 +246,7 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
         InstanceDetailDialog(
             instance = instance,
             installed = container.instances.isInstalled(instance),
-            runtimeInstalled = runtimes.isNotEmpty(),
+            runtimeInstalled = true,
             onDismiss = { detailInstance = null },
             onLaunch = {
                 detailInstance = null
@@ -730,7 +729,7 @@ private fun AccountColumn(
             Column(Modifier.weight(1f)) {
                 Text("Java Runtime", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 Text(
-                    runtime?.let { "${it.name} · ${it.version}" } ?: "Kurulmadı — kurulumda otomatik iner",
+                    runtime?.let { "${it.name} · ${it.version}" } ?: "Gömülü JRE 17 / 21 · otomatik seçilir",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -825,15 +824,6 @@ private fun CreateInstanceDialog(
                 error?.let {
                     Spacer(Modifier.height(6.dp))
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                if (selectedVersion != null && requiresJava21(selectedVersion)) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "⚠ Bu sürüm Java 21 gerektirir; katalogda henüz yok. " +
-                            "JRE 17 ile çalışan 1.20.4 ve altını öneriyoruz.",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
             }
         },
@@ -940,15 +930,6 @@ private fun InstanceDetailDialog(
     )
 }
 
-/** 1.20.5+ needs Java 21, which is not in the runtime catalog yet. */
-private fun requiresJava21(versionId: String?): Boolean {
-    if (versionId == null) return false
-    val match = Regex("""^1\.(\d+)(?:\.(\d+))?""").find(versionId) ?: return false
-    val minor = match.groupValues[1].toIntOrNull() ?: return false
-    val patch = match.groupValues[2].toIntOrNull() ?: 0
-    return minor > 20 || (minor == 20 && patch >= 5)
-}
-
 @Composable
 private fun LogDialog(lines: List<String>, onDismiss: () -> Unit) {
     AlertDialog(
@@ -978,8 +959,9 @@ private fun LogDialog(lines: List<String>, onDismiss: () -> Unit) {
 // Launch flow
 // ---------------------------------------------------------------------------------------------
 
-/** Launches the instance: installs the version if needed, then boots the JVM. */
+/** Launches the instance: installs the version if needed, then opens the in-process game activity. */
 private suspend fun launchHomeInstance(
+    context: android.content.Context,
     container: com.discocock.launcher.di.AppContainer,
     instance: Instance,
     onError: (String) -> Unit,
@@ -996,42 +978,9 @@ private suspend fun launchHomeInstance(
             return
         }
     }
-    val preferred = container.settings.preferredRuntime.first()
-    val runtime = container.runtimes.activeRuntime(preferred)
-    if (runtime == null) {
-        val downloading = container.downloads.active.value.isNotEmpty()
-        if (!downloading) {
-            container.downloads.ensureRuntime(preferred)
-        }
-        onError(
-            "Java runtime hazır değil — cihazına uygun JRE otomatik indiriliyor. " +
-                "İndirme bitince tekrar Başlat.",
-        )
-        return
-    }
-    val info = container.installer.installedInfo(instance.versionId)
-    if (info == null) {
+    if (container.installer.installedInfo(instance.versionId) == null) {
         onError("Kurulum bilgisi bulunamadı — sürümü yeniden kur.")
         return
     }
-    val javaBin = container.runtimes.javaBinaryFile(runtime)
-    if (!javaBin.exists()) {
-        onError("Java binary bulunamadı: ${javaBin.absolutePath}")
-        return
-    }
-    val extraArgs = container.settings.extraJvmArgs.first()
-        .split(Regex("\\s+"))
-        .filter { it.isNotBlank() }
-    val spec = JvmCommandBuilder.build(
-        javaBin = javaBin,
-        instance = instance,
-        info = info,
-        versionsDir = container.paths.versionsDir,
-        assetsDir = container.paths.assetsDir,
-        librariesDir = container.paths.librariesDir,
-        instanceDir = container.instances.instanceDir(instance),
-        account = account,
-        extraJvmArgs = extraArgs,
-    )
-    container.launcher.launch(spec)
+    context.startActivity(GameActivity.intent(context, instance.id))
 }

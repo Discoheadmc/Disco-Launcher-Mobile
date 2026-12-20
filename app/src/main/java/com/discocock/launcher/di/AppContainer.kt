@@ -4,6 +4,8 @@ import android.content.Context
 import com.discocock.launcher.data.AccountsRepository
 import com.discocock.launcher.data.InstancesRepository
 import com.discocock.launcher.data.SettingsRepository
+import com.discocock.launcher.engine.EngineAssets
+import com.discocock.launcher.engine.EngineLauncher
 import com.discocock.launcher.game.DownloadManager
 import com.discocock.launcher.game.GameInstaller
 import com.discocock.launcher.game.GameLauncher
@@ -13,15 +15,16 @@ import com.discocock.launcher.net.MicrosoftAuth
 import com.discocock.launcher.net.MojangApi
 import com.discocock.launcher.net.ModrinthApi
 import com.discocock.launcher.util.LauncherPaths
+import java.io.File
 
 /** Simple manual DI container; owned by [com.discocock.launcher.DiscoApplication]. */
-class AppContainer(context: Context) {
+class AppContainer(val appContext: Context) {
 
-    val paths = LauncherPaths(context)
+    val paths = LauncherPaths(appContext)
 
-    val settings = SettingsRepository(context)
-    val accounts = AccountsRepository(context)
-    val instances = InstancesRepository(context, paths)
+    val settings = SettingsRepository(appContext)
+    val accounts = AccountsRepository(appContext)
+    val instances = InstancesRepository(appContext, paths)
     val mojang = MojangApi()
     val modrinth = ModrinthApi()
     val microsoftAuth = MicrosoftAuth()
@@ -29,5 +32,9 @@ class AppContainer(context: Context) {
     val launcher = GameLauncher(paths)
     val installer = GameInstaller(paths, mojang)
     val mrpackInstaller = MrpackInstaller()
-    val downloads = DownloadManager(context, installer, runtimes, mrpackInstaller)
+    val downloads = DownloadManager(appContext, installer, runtimes, mrpackInstaller)
+
+    // GPL-3.0 in-process runtime (Zalith/Pojav-derived JNI + LWJGL-Android + bundled JREs).
+    val engineAssets = EngineAssets(appContext, File(appContext.filesDir, "engine"))
+    val engine = EngineLauncher(appContext, paths, engineAssets)
 }
