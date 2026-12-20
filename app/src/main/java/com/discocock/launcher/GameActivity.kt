@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,6 +61,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -360,9 +362,6 @@ private fun GameScreen(activity: GameActivity, ui: GameUiState) {
             if (controlsVisible) {
                 ControlsOverlay(
                     holder = holder,
-                    ui = ui,
-                    mouseMode = mouseMode,
-                    onToggleMouse = { mouseMode = !mouseMode },
                     onChat = {
                         if (ui.grabbed) {
                             // In-game: open the chat screen first, then type through the dialog.
@@ -375,6 +374,17 @@ private fun GameScreen(activity: GameActivity, ui: GameUiState) {
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            // FPS chip + GUI button: kept outside ControlsOverlay so they stay reachable
+            // even while the other touch controls are hidden (long-press GUI = launcher menu).
+            TopRightHud(
+                ui = ui,
+                mouseMode = mouseMode,
+                onToggleMouse = { mouseMode = !mouseMode },
+                onMenu = { menuOpen = true },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 10.dp, top = 8.dp),
+            )
         }
 
         if (!ui.firstFrame && !ui.ended) {
@@ -492,105 +502,46 @@ private fun LookArea(ui: GameUiState, mouseMode: Boolean, onCursor: (Offset) -> 
     )
 }
 
-@Composable
-private fun ControlsOverlay(
-    holder: GameInput.Holder,
-    ui: GameUiState,
-    mouseMode: Boolean,
-    onToggleMouse: () -> Unit,
-    onChat: () -> Unit,
-    onMenu: () -> Unit,
-    modifier: Modifier,
-) {
-    Box(modifier) {
-        // Top HUD row
-        Row(
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            HudPill("FPS ${ui.fps}")
-            HudPill(if (mouseMode) t("Fare", "Mouse") else t("Bakış", "Look"), active = !mouseMode, onClick = onToggleMouse)
-            HudPill(t("Sohbet", "Chat"), onClick = onChat)
-            HudPill(t("Menü", "Menu"), active = true, onClick = onMenu)
-        }
+// Cryogenic-style HUD: borderless translucent dark rounded keys with white labels.
+private const val HUD_KEY_F5 = 294 // GLFW_KEY_F5
+private const val HUD_KEY_LEFT_ALT = 342 // GLFW_KEY_LEFT_ALT
+private val HudKeyBg = Color(0x66000000)
+private val HudKeyPressedOverlay = Color(0x38FFFFFF) // ~22% white pressed feedback
 
-        // Joystick (bottom-left) → WASD
-        VirtualJoystick(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 28.dp, bottom = 24.dp),
-        ) { dx, dy ->
-            val t = 0.30f
-            holder.key(GameInput.KEY_A, dx < -t)
-            holder.key(GameInput.KEY_D, dx > t)
-            holder.key(GameInput.KEY_W, dy < -t)
-            holder.key(GameInput.KEY_S, dy > t)
-        }
-
-        // Action cluster (bottom-right)
-        Column(
-            Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 18.dp, bottom = 18.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                HoldButton(t("Eğil", "Sneak"), Modifier.size(58.dp)) { down -> holder.key(GameInput.KEY_LEFT_SHIFT, down) }
-                HoldButton("Env", Modifier.size(58.dp)) { down -> holder.key(GameInput.KEY_E, down) }
-                HoldButton(t("Kaz", "Mine"), Modifier.size(64.dp), accent = true) { down -> holder.button(GameInput.MOUSE_LEFT, down) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                HoldButton(t("Kullan", "Use"), Modifier.size(58.dp)) { down -> holder.button(GameInput.MOUSE_RIGHT, down) }
-                HoldButton(t("Zıpla", "Jump"), Modifier.size(74.dp), accent = true) { down -> holder.key(GameInput.KEY_SPACE, down) }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HudPill(text: String, active: Boolean = false, onClick: (() -> Unit)? = null) {
-    val shape = RoundedCornerShape(20.dp)
-    val bg = if (active) Color(0xAA3B4A8C) else Color(0x88000000)
-    val borderColor = if (active) DiscoAccent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.25f)
-    var m = Modifier
+/** Clips to [shape], paints the translucent [base] fill and (while [pressed]) a soft white wash. */
+private fun Modifier.hudSurface(shape: RoundedCornerShape, base: Color, pressed: Boolean): Modifier =
+    this
         .clip(shape)
-        .background(bg)
-        .border(1.dp, borderColor, shape)
-    if (onClick != null) m = m.clickable(onClick = onClick)
-    Text(
-        text,
-        color = Color(0xFFEEF1FA),
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = m.padding(horizontal = 12.dp, vertical = 7.dp),
-    )
-}
+        .background(base)
+        .background(if (pressed) HudKeyPressedOverlay else Color.Transparent)
 
+/**
+ * Press-and-hold HUD key: calls `onHold(true)` on press and `onHold(false)` on release/cancel.
+ * Each key owns its own `pointerInput`, so several keys (and the joystick) can be held at once.
+ */
 @Composable
-private fun HoldButton(
+private fun HudKey(
     label: String,
     modifier: Modifier = Modifier,
-    accent: Boolean = false,
+    shape: RoundedCornerShape = RoundedCornerShape(9.dp),
+    fontSize: TextUnit = 15.sp,
+    fontWeight: FontWeight = FontWeight.Medium,
+    baseColor: Color = HudKeyBg,
     onHold: (Boolean) -> Unit,
 ) {
-    val base = if (accent) Color(0xCC4B5BD6) else Color(0x99000000)
-    val border = if (accent) DiscoAccent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.35f)
+    var pressed by remember { mutableStateOf(false) }
     Box(
         modifier
-            .clip(CircleShape)
-            .background(base)
-            .border(1.5.dp, border, CircleShape)
+            .hudSurface(shape, baseColor, pressed)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
+                        pressed = true
                         onHold(true)
                         try {
                             tryAwaitRelease()
                         } finally {
+                            pressed = false
                             onHold(false)
                         }
                     },
@@ -598,30 +549,287 @@ private fun HoldButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = fontSize,
+            fontWeight = fontWeight,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * `Esc` key: a short press sends GLFW ESCAPE to the game (pause screen); holding it for the
+ * long-press timeout (~500 ms) releases ESC and opens the launcher's in-game menu instead.
+ */
+@Composable
+private fun EscKey(holder: GameInput.Holder, onMenu: () -> Unit, modifier: Modifier = Modifier) {
+    var pressed by remember { mutableStateOf(false) }
+    Box(
+        modifier
+            .hudSurface(RoundedCornerShape(9.dp), HudKeyBg, pressed)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        holder.key(GameInput.KEY_ESCAPE, true)
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            pressed = false
+                            holder.key(GameInput.KEY_ESCAPE, false)
+                        }
+                    },
+                    onLongPress = {
+                        // Never leave ESC down while the launcher menu is open.
+                        holder.key(GameInput.KEY_ESCAPE, false)
+                        onMenu()
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("Esc", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+/**
+ * Top-right HUD cluster: FPS capsule + GUI button.
+ *  - tap GUI → toggle touch mode (mouse cursor ↔ look)
+ *  - long-press GUI → open the launcher's in-game menu (exit / hide controls / …)
+ * Rendered outside [ControlsOverlay] so it stays reachable even when controls are hidden.
+ */
+@Composable
+private fun TopRightHud(
+    ui: GameUiState,
+    mouseMode: Boolean,
+    onToggleMouse: () -> Unit,
+    onMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val capsule = RoundedCornerShape(50)
+        Box(
+            Modifier
+                .clip(capsule)
+                .background(Color(0x33000000))
+                .border(1.5.dp, Color(0xFF7EC8F2), capsule)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "FPS: ${ui.fps}",
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+        }
+
+        var pressed by remember { mutableStateOf(false) }
+        val guiShape = RoundedCornerShape(9.dp)
+        val guiBase = if (mouseMode) Color(0xCC5E6B86) else Color(0x73000000)
+        Box(
+            Modifier
+                .size(width = 64.dp, height = 36.dp)
+                .hudSurface(guiShape, guiBase, pressed)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onPress = {
+                            pressed = true
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                pressed = false
+                            }
+                        },
+                        onLongPress = { onMenu() },
+                        onTap = { onToggleMouse() },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("GUI", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun ControlsOverlay(
+    holder: GameInput.Holder,
+    onChat: () -> Unit,
+    onMenu: () -> Unit,
+    modifier: Modifier,
+) {
+    Box(modifier) {
+        // ---- Top-left key grid (Cryogenic layout) --------------------------------------------
+        // [Esc] [F3]  [F5]
+        // [Tab] [T]   [IME]
+        //       [Ctrl] [Alt]
+        val keySize = Modifier.size(width = 64.dp, height = 38.dp)
+        Column(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 12.dp, top = 6.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                EscKey(holder, onMenu, keySize)
+                HudKey("F3", keySize) { down -> holder.key(GameInput.KEY_F3, down) }
+                HudKey("F5", keySize) { down -> holder.key(HUD_KEY_F5, down) }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                HudKey("Tab", keySize) { down -> holder.key(GameInput.KEY_TAB, down) }
+                HudKey("T", keySize) { down -> holder.key(GameInput.KEY_T, down) }
+                HudKey("IME", keySize) { down -> if (down) onChat() }
+            }
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                // Empty first column: Ctrl sits under F3/T, Alt under F5/IME.
+                Spacer(keySize)
+                HudKey("Ctrl", keySize) { down -> holder.key(GameInput.KEY_LEFT_CONTROL, down) }
+                HudKey("Alt", keySize) { down -> holder.key(HUD_KEY_LEFT_ALT, down) }
+            }
+        }
+
+        // ---- Joystick (bottom-left) → WASD ---------------------------------------------------
+        VirtualJoystick(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 26.dp, bottom = 8.dp),
+        ) { dx, dy ->
+            val dead = 0.30f
+            holder.key(GameInput.KEY_A, dx < -dead)
+            holder.key(GameInput.KEY_D, dx > dead)
+            holder.key(GameInput.KEY_W, dy < -dead)
+            holder.key(GameInput.KEY_S, dy > dead)
+        }
+
+        // ---- PRI / SEC mouse panel (right edge, slightly below centre) -----------------------
+        Row(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 8.dp, top = 64.dp)
+                .size(width = 250.dp, height = 104.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(HudKeyBg),
+        ) {
+            MouseColumn(
+                label = "PRI",
+                filled = false,
+                shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            ) { down -> holder.button(GameInput.MOUSE_LEFT, down) }
+            MouseColumn(
+                label = "SEC",
+                filled = true,
+                shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            ) { down -> holder.button(GameInput.MOUSE_RIGHT, down) }
+        }
+
+        // ---- Bottom-right cluster: [E] [Eğil] [Zıpla] ----------------------------------------
+        Row(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            HudKey(
+                label = "E",
+                modifier = Modifier.size(54.dp),
+                shape = RoundedCornerShape(12.dp),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+            ) { down -> holder.key(GameInput.KEY_E, down) }
+            HudKey(
+                label = t("Eğil", "Sneak"),
+                modifier = Modifier.size(width = 56.dp, height = 46.dp),
+                shape = RoundedCornerShape(12.dp),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            ) { down -> holder.key(GameInput.KEY_LEFT_SHIFT, down) }
+            HudKey(
+                label = t("Zıpla", "Jump"),
+                modifier = Modifier.size(width = 70.dp, height = 54.dp),
+                shape = RoundedCornerShape(14.dp),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            ) { down -> holder.key(GameInput.KEY_SPACE, down) }
+        }
+    }
+}
+
+/** One half of the PRI/SEC panel; handles its own touch so both columns work simultaneously. */
+@Composable
+private fun MouseColumn(
+    label: String,
+    filled: Boolean,
+    shape: RoundedCornerShape,
+    modifier: Modifier = Modifier,
+    onHold: (Boolean) -> Unit,
+) {
+    var pressed by remember { mutableStateOf(false) }
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (pressed) Color(0x22FFFFFF) else Color.Transparent)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        onHold(true)
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            pressed = false
+                            onHold(false)
+                        }
+                    },
+                )
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(10.dp))
+        val icon = if (filled) {
+            Modifier.size(11.dp).background(Color.White, RoundedCornerShape(2.dp))
+        } else {
+            Modifier.size(13.dp).border(2.dp, Color.White, RoundedCornerShape(2.dp))
+        }
+        Box(icon)
     }
 }
 
 @Composable
 private fun VirtualJoystick(modifier: Modifier = Modifier, onChange: (dx: Float, dy: Float) -> Unit) {
     var knob by remember { mutableStateOf(Offset.Zero) }
-    val baseSize = 150.dp
-    val knobSize = 58.dp
+    val baseSize = 176.dp
+    val knobSize = 62.dp
     Box(modifier.size(baseSize), contentAlignment = Alignment.Center) {
+        // Translucent dark base disc (borderless, with a barely visible 1dp rim).
         Box(
             Modifier
                 .size(baseSize)
                 .clip(CircleShape)
-                .background(Color(0x66000000))
-                .border(1.5.dp, Color.White.copy(alpha = 0.30f), CircleShape),
+                .background(Color(0x55000000))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), CircleShape),
         )
+        // Plain light-grey thumb, pushed around by the drag.
         Box(
             Modifier
                 .size(knobSize)
                 .offset { IntOffset(knob.x.roundToInt(), knob.y.roundToInt()) }
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.30f))
-                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape),
+                .background(Color(0xB0B9BEC8)),
         )
         // Transparent touch layer covering the whole joystick area.
         Box(

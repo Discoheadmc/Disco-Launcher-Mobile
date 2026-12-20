@@ -20,10 +20,11 @@
 
 ---
 
-> ✅ **Durum (0.5.0):** Oyun **telefonda çalışıyor** — GPL-3.0 runtime (Zalith/Pojav JNI katmanı + LWJGL-Android + EGL
+> ✅ **Durum (0.5.1):** Oyun **telefonda çalışıyor** — GPL-3.0 runtime (Zalith/Pojav JNI katmanı + LWJGL-Android + EGL
 > köprüsü + gömülü JRE 17/21/25) ile 1.20.4 (FPS ~50), 1.21.1 (Java 21), Fabric, **Forge 1.20.4** ve NeoForge kurulumu;
-> mod yönetimi (Modrinth + CurseForge + Fabric API), kaplama/pelerin, dışa/içe aktarma, Türkçe/İngilizce arayüz.
-> Kalanlar: 26.x için SDL3 host katmanı, 16 KB sayfa hizalı prebuilt/JRE, görsel skin doğrulaması — bkz. [ROADMAP](ROADMAP.md).
+> mod yönetimi (Modrinth + CurseForge + Fabric API), kaplama/pelerin + **3D skin görüntüleyici**, dışa/içe aktarma,
+> Türkçe/İngilizce arayüz ve **Cryogenic tarzı yeni dokunmatik HUD**. Kalanlar: 26.x için SDL3 host katmanı,
+> 16 KB sayfa hizalı prebuilt/JRE — bkz. [ROADMAP](ROADMAP.md).
 
 ## ✨ Özellikler
 
@@ -35,9 +36,9 @@
 | 🗂 **Çoklu instance** | Sürüm seçimi, RAM kaydırıcısı, sunucu adresi, per-instance ayarlar |
 | ⬇️ **Zorunlu kurulum** | Instance oluşturunca sürüm + cihazına uygun Java runtime **otomatik** iner |
 | 🌊 **Arka plan indirmeleri** | Ekran kapalıyken bile iner (ön plan servisi + wake lock + bildirim); her indirmeyi tek tuşla **durdur** |
-| 🎮 **Oyun içi** | Dokunmatik HUD (joystick, Zıpla/Eğil/Kaz/Kullan/Env, Fare↔Bakış, sohbet, FPS, menü) · fiziksel klavye + gamepad · renderer seçimi (GL4ES / Krypton / MobileGlues) |
+| 🎮 **Oyun içi** | Cryogenic tarzı dokunmatik HUD (üst-sol Esc/F3/F5 · Tab/T/IME · Ctrl/Alt ızgarası, joystick, PRI/SEC paneli, E, Zıpla/Eğil, FPS çipi + GUI; uzun basış menüsü) · fiziksel klavye + gamepad · renderer seçimi (GL4ES / Krypton / MobileGlues) |
 | 🧩 **Modlar & yükleyiciler** | Fabric, **Forge, NeoForge** kurulumu (resmi installer headless) · Fabric API tek tuşla · Modrinth + **CurseForge** (kendi API anahtarın) mod arama/kurma · cihazdan `.jar` · aç/kapat/sil |
-| 🎨 **Kaplama & pelerin** | Çevrimdışı hesap için PNG skin/cape + Slim model; yerel loopback Yggdrasil sunucusuyla oyuna verilir |
+| 🎨 **Kaplama & pelerin** | Çevrimdışı hesap için PNG skin/cape + Slim model · **3D skin görüntüleyici** (sürükleyerek döndür, otomatik dönüş, klasik/slim + pelerin, 64×32 desteği) · yerel loopback Yggdrasil sunucusuyla oyuna verilir |
 | 🌍 **Diller** | Türkçe + English (Sistem / Türkçe / English; Ayarlar → Dil, üst barda hızlı TR/EN) |
 | 📦 **Dışa/içe aktarma** | Instance'ı zip olarak yedekle (`disco-instance.json` + `saves`, `mods`, `config`…) ve başka cihaza taşı |
 | 🛒 **İndir (Mağaza)** | Modrinth mod paketleri — ikonlar, rozetler, popüler listesi, anahtar gerekmez |

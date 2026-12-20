@@ -100,6 +100,15 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
 - [x] **instance dışa/içe aktarma** (`InstanceTransfer`): zip arşivi (`disco-instance.json` + instance klasörü, `logs`/`crash-reports`
       hariç), dışa aktarma SAF `CreateDocument` ile, içe aktarma `OpenDocument` + zip-slip koruması; cihazda doğrulandı
       (dışa aktar → içe aktar → iki modlu Fabric instance açıldı)
+- [x] **Yeni oyun içi HUD (Cryogenic tarzı, 0.5.1)**: üst-sol tuş ızgarası (Esc/F3/F5, Tab/T/IME, Ctrl/Alt — koyu yarı saydam
+      yuvarlatılmış tuşlar, basılı geri bildirimi), büyük koyu joystick + açık gri top, iki sütunlu PRI/SEC paneli (□/■,
+      sol/sağ tık), sağ altta E + Zıpla/Eğil, sağ üstte mavi kenarlıklı `FPS: n` çipi + GUI düğmesi (fare/bakış modu; uzun
+      basış = launcher menüsü, kontroller gizliyken de görünür; Esc uzun basış = menü); cihazda ekran görüntüsüyle doğrulandı
+- [x] **3D skin görüntüleyici (0.5.1)** (`ui/components/SkinPreview3D.kt`): GLSurfaceView + OpenGL ES 2.0 ile gerçek 3D
+      blok karakter (head/body/arm/leg/cape; klasik + slim UV, 64×32 legacy dönüşümü, varsayılan prosedürel Steve dokusu,
+      piksel filtreli, şeffaf arka plan, sürükleyerek döndürme + otomatik dönüş + çift dokunma sıfırlama); `SkinManagerDialog`
+      iki panelli — solda degrade/ışımalı 3D kart (isim, Çevrimdışı rozeti, UUID/Model kutuları), sağda kaplama/pelerin/Slim
+      kontrolleri; cihazda ekran görüntüsüyle doğrulandı
 - [x] **i18n** (`util/Localization.kt`): Türkçe + İngilizce, `Loc.t(tr, en)` + kalıcı dil (Sistem/Türkçe/English, Ayarlar →
       Dil ve üst barda hızlı TR/EN düğmesi); kabuk, tüm ekranlar/diyaloglar ve oyun içi HUD çevrildi (backend hata/progress
       metinleri Türkçe kaldı)
