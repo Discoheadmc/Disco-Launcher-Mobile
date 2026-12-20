@@ -6,6 +6,8 @@ import android.content.pm.ActivityInfo
 import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
@@ -69,6 +71,7 @@ import com.discocock.launcher.bridge.ZLBridge
 import com.discocock.launcher.bridge.ZLNativeInvoker
 import com.discocock.launcher.engine.GameRenderers
 import com.discocock.launcher.input.GameInput
+import com.discocock.launcher.input.HardwareInput
 import com.discocock.launcher.ui.theme.DiscoAccent
 import com.discocock.launcher.ui.theme.DiscoTheme
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +102,7 @@ class GameActivity : ComponentActivity() {
 
     internal val container get() = (application as DiscoApplication).container
     internal val ui = GameUiState()
+    private val hardwareInput = HardwareInput()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -147,7 +151,26 @@ class GameActivity : ComponentActivity() {
     @SuppressLint("ClickableViewAccessibility")
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus) {
+            hideSystemBars()
+        } else {
+            hardwareInput.reset()
+        }
+    }
+
+    override fun onPause() {
+        hardwareInput.reset()
+        super.onPause()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (ui.firstFrame && hardwareInput.onKeyEvent(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (ui.firstFrame && hardwareInput.onMotionEvent(event, window.decorView.width, window.decorView.height)) return true
+        return super.dispatchGenericMotionEvent(event)
     }
 
     private fun hideSystemBars() {
@@ -179,7 +202,23 @@ class GameActivity : ComponentActivity() {
                         ui.ended = true
                         return@launch
                     }
-                val info = container.installer.installedInfo(instance.versionId) ?: run {
+                // Legacy installs (before per-version library lists existed): rebuild the metadata
+                // marker from the version JSON; the files are already on disk so this is a quick pass.
+                val profileId = if (instance.loader == "fabric" && instance.loaderVersion.isNotBlank()) {
+                    container.fabric.profileId(instance.loaderVersion, instance.versionId)
+                } else null
+                val baseInfo = container.installer.installedInfo(instance.versionId)
+                if (baseInfo != null && baseInfo.libraries.isEmpty()) {
+                    ui.status = "Sürüm bilgisi güncelleniyor…"
+                    container.installer.installVanilla(instance.versionId)
+                }
+                val fabricInfo = profileId?.let { container.installer.installedInfo(it) }
+                if (fabricInfo != null && fabricInfo.libraries.isEmpty()) {
+                    ui.status = "Fabric bilgisi güncelleniyor…"
+                    container.fabric.installFabric(instance.versionId, instance.loaderVersion)
+                }
+                val info = (profileId?.let { container.installer.installedInfo(it) }
+                    ?: container.installer.installedInfo(instance.versionId)) ?: run {
                     ui.status = "Kurulum tamamlanmamış — sürümü yeniden kur"
                     ui.ended = true
                     return@launch

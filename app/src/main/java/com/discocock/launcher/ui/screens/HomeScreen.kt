@@ -42,6 +42,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,6 +64,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.GameActivity
 import com.discocock.launcher.data.Account
@@ -228,14 +231,19 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
     if (showCreateDialog) {
         CreateInstanceDialog(
             onDismiss = { showCreateDialog = false },
-            onCreate = { name, versionId ->
+            onCreate = { name, versionId, useFabric ->
                 scope.launch {
                     val memory = container.settings.defaultMemoryMb.first()
                     val created = container.instances.create(name, versionId, memory)
                     if (created.isSuccess) {
                         showCreateDialog = false
                         // Zorunlu kurulum — arka planda çalışır, ekran değişse de sürer
-                        container.downloads.installVersion(versionId)
+                        if (useFabric) {
+                            // installFabric önce vanilya ana sürümünü kurar, sonra Fabric profilini ekler.
+                            container.downloads.installFabric(created.getOrThrow())
+                        } else {
+                            container.downloads.installVersion(versionId)
+                        }
                     }
                 }
             },
@@ -640,7 +648,8 @@ private fun InstanceTile(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "Minecraft ${instance.versionId} · ${instance.javaMemoryMb} MB",
+                    "Minecraft ${instance.versionId} · ${instance.javaMemoryMb} MB" +
+                        if (instance.loader == "fabric") " · Fabric" else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -748,7 +757,7 @@ private fun AccountColumn(
 @Composable
 private fun CreateInstanceDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String, versionId: String) -> Unit,
+    onCreate: (name: String, versionId: String, useFabric: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as DiscoApplication).container
@@ -756,6 +765,7 @@ private fun CreateInstanceDialog(
     var releaseIds by remember { mutableStateOf<List<ManifestVersion>>(emptyList()) }
     var filter by remember { mutableStateOf("") }
     var selectedVersion by remember { mutableStateOf<String?>(null) }
+    var useFabric by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -767,78 +777,123 @@ private fun CreateInstanceDialog(
         error = manifest.exceptionOrNull()?.message
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Yeni Instance") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Instance adı") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = filter,
-                    onValueChange = { filter = it },
-                    label = { Text("Sürüm filtrele") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                if (loading) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth(0.88f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF141824))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                .padding(horizontal = 22.dp, vertical = 16.dp),
+        ) {
+            Text("Yeni Instance", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                // Left column: fields + Fabric switch
+                Column(Modifier.width(280.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Instance adı") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = filter,
+                        onValueChange = { filter = it },
+                        label = { Text("Sürüm filtrele") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Fabric yükleyici",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "Fabric 1.14+ sürümlerini destekler.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
-                        Text("Sürümler yükleniyor…", style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = useFabric, onCheckedChange = { useFabric = it })
+                    }
+                    error?.let {
+                        Spacer(Modifier.height(4.dp))
+                        Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                val visible = releaseIds.filter { it.id.contains(filter, ignoreCase = true) }.take(36)
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.height(230.dp),
-                ) {
-                    items(visible, key = { it.id }) { version ->
-                        val selected = selectedVersion == version.id
-                        Box(
-                            Modifier
-                                .glass(RoundedCornerShape(12.dp), strength = if (selected) 2.2f else 1f)
-                                .clickable { selectedVersion = version.id }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
+                // Right column: version grid
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (loading) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sürümler yükleniyor…", style = MaterialTheme.typography.bodySmall)
+                        } else {
                             Text(
-                                version.id,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
+                                "Bir sürüm seç" + (selectedVersion?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                }
-                error?.let {
                     Spacer(Modifier.height(6.dp))
-                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    val visible = releaseIds.filter { it.id.contains(filter, ignoreCase = true) }.take(48)
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.height(178.dp),
+                    ) {
+                        items(visible, key = { it.id }) { version ->
+                            val selected = selectedVersion == version.id
+                            Box(
+                                Modifier
+                                    .glass(RoundedCornerShape(10.dp), strength = if (selected) 2.2f else 1f)
+                                    .clickable { selectedVersion = version.id }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    version.id,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        },
-        confirmButton = {
-            GradientButton(
-                text = "Oluştur",
-                enabled = name.isNotBlank() && selectedVersion != null,
-                onClick = {
-                    val version = selectedVersion
-                    if (name.isNotBlank() && version != null) onCreate(name, version)
-                },
-            )
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } },
-    )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onDismiss) { Text("İptal") }
+                Spacer(Modifier.width(10.dp))
+                GradientButton(
+                    text = "Oluştur",
+                    enabled = name.isNotBlank() && selectedVersion != null,
+                    onClick = {
+                        val version = selectedVersion
+                        if (name.isNotBlank() && version != null) onCreate(name, version, useFabric)
+                    },
+                )
+            }
+        }
+    }
 }
 
 @Composable

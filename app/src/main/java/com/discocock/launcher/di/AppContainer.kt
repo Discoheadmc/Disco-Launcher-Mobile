@@ -7,6 +7,7 @@ import com.discocock.launcher.data.SettingsRepository
 import com.discocock.launcher.engine.EngineAssets
 import com.discocock.launcher.engine.EngineLauncher
 import com.discocock.launcher.game.DownloadManager
+import com.discocock.launcher.game.FabricInstaller
 import com.discocock.launcher.game.GameInstaller
 import com.discocock.launcher.game.GameLauncher
 import com.discocock.launcher.game.MrpackInstaller
@@ -31,8 +32,9 @@ class AppContainer(val appContext: Context) {
     val runtimes = RuntimeManager(paths)
     val launcher = GameLauncher(paths)
     val installer = GameInstaller(paths, mojang)
+    val fabric = FabricInstaller(paths, installer)
     val mrpackInstaller = MrpackInstaller()
-    val downloads = DownloadManager(appContext, installer, runtimes, mrpackInstaller)
+    val downloads = DownloadManager(appContext, installer, runtimes, mrpackInstaller, instances, fabric)
 
     // GPL-3.0 in-process runtime (Zalith/Pojav-derived JNI + LWJGL-Android + bundled JREs).
     val engineAssets = EngineAssets(appContext, File(appContext.filesDir, "engine"))

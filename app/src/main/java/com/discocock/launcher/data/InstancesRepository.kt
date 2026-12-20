@@ -22,6 +22,9 @@ data class Instance(
     val javaMemoryMb: Int = 2048,
     val serverAddress: String = "",
     val createdAt: Long = System.currentTimeMillis(),
+    /** Mod loader: "" (vanilla) or "fabric". */
+    val loader: String = "",
+    val loaderVersion: String = "",
 )
 
 @Serializable
@@ -99,7 +102,19 @@ class InstancesRepository(private val context: Context, private val paths: Launc
      * so a version cancelled halfway is never treated as installed.
      */
     fun isInstalled(instance: Instance): Boolean {
+        if (instance.loader == LOADER_FABRIC && instance.loaderVersion.isNotBlank()) {
+            // Must match FabricInstaller.profileId(loaderVersion, mcVersion).
+            val profileDir = File(
+                paths.versionsDir,
+                "fabric-loader-${instance.loaderVersion}-${instance.versionId}",
+            )
+            if (!File(profileDir, "disco-version.json").exists()) return false
+        }
         val dir = File(paths.versionsDir, instance.versionId)
         return File(dir, "disco-version.json").exists() && File(dir, instance.versionId + ".jar").exists()
+    }
+
+    companion object {
+        const val LOADER_FABRIC = "fabric"
     }
 }

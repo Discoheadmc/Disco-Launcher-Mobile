@@ -58,20 +58,31 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
       oyun menüsü (devam, kontrolleri gizle/göster, mod değiştir, sohbet, oyundan çık)
 - [x] **Renderer seçimi** (Ayarlar → Oyun Renderer'ı): GL4ES (varsayılan, A57'de ~55 FPS), Krypton (NG-GL4ES),
       MobileGlues — son ikisi açılıyor ancak A57'de ~1-2 FPS (deneysel)
-- [ ] Gamepad (SDL) desteği ve fiziksel klavye olaylarının oyuna iletilmesi
-- [ ] Java 21 gerektiren sürümler (1.20.5+ / 26.x) için `jre-21` akışının cihazda doğrulanması
+- [x] **Fiziksel klavye + gamepad** (`HardwareKeymap`/`HardwareInput`): Android→GLFW tuş eşlemesi, karakter olayları,
+      gamepad (A=Zıpla, B=Env, X=Kaz, Y=Kullan, R1=Eğil, START=Esc, SELECT=Tab, D-pad, sol analog=WASD, sağ analog=imleç)
+- [x] **Java 21 doğrulandı**: 1.21.1 cihazda açıldı (jre-21). Bu sırada bulunan ve düzeltilen hata: classpath paylaşılan
+      `libraries/` klasörünün tamamından kuruluyordu (eski DataFixerUpper yenisini gölgeliyordu) → artık `disco-version.json`
+      içindeki sürüme özel `libraries` listesi kullanılıyor; eski kurulumlar açılışta otomatik yenileniyor
+- [x] **Fabric yükleyici** (`FabricInstaller`): meta.fabricmc.net'ten loader + profil, Maven kütüphaneleri, `inheritsFrom`
+      profili, oluşturma diyaloğunda "Fabric yükleyici" anahtarı; 1.20.4 + Fabric Loader 0.20.1 cihazda açıldı (FPS 57)
+- [ ] Fabric API / mod jar yönetimi ve Forge/NeoForge kurulumu
+- [ ] LWJGL 3.4.1 gerektiren yeni sürümler (26.x) için sürüme göre LWJGL bileşeni seçimi
 - [ ] `targetSdk` yükseltmesi ve 16 KB sayfa hizalı native kütüphaneler
 
 ## ⏳ Aşama C — Masaüstü ile parite (0.4.x)
 
-- [ ] Fabric/Forge/NeoForge kurulumu (inheritsFrom zinciri)
+- [x] Fabric yükleyici kurulumu (Aşama B'de tamamlandı — `inheritsFrom` zinciri, oluşturma diyaloğu)
+- [ ] Mod yönetimi: Fabric API kurulumu, mod jar'larını instance'a ekleme/çıkarma, CurseForge & Modrinth mod arama
+- [ ] Forge / NeoForge kurulumu
 - [ ] CurseForge desteği (kullanıcının kendi API anahtarı)
 - [ ] Kaplama & pelerin yönetimi (yerel yggdrasil ucu ile çevrimdışı skin)
 - [ ] instance dışa/içe aktarma, i18n
 
 ## Bilinen sınırlar (0.3.0)
 
-- Dokunmatik kontroller temel seviyede (sabit joystick + tuşlar); oyun içi düzenleyici/gamepad henüz yok.
+- Dokunmatik kontroller temel seviyede (sabit joystick + tuşlar); düzenleyici yok. Klavye ve gamepad destekleniyor.
+- Fabric yükleyici kurulur; Fabric API ve mod jar'ları otomatik indirilmez (elle `mods/` klasörüne atılabilir).
+- 26.x gibi LWJGL 3.4.1 isteyen sürümler için bileşen seçimi henüz otomatik değil (3.3.3 kullanılıyor).
 - Renderer'lar: GL4ES varsayılan ve akıcı; Krypton (NG-GL4ES) ve MobileGlues açılıyor ama bu cihazda yavaş.
 - 1.20.5+ / 26.x sürümleri Java 21 ister; gömülü `jre-21` paketi var, akış doğrulanacak.
 - `targetSdk` bilinçli olarak 28: JRE binary'lerinin `exec`'i ve eski davranışlar için; yükseltme ayrı iş.

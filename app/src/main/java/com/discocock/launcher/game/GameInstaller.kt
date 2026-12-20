@@ -33,6 +33,13 @@ data class InstalledVersionInfo(
     val versionId: String,
     val mainClass: String,
     val assetIndexId: String,
+    /** Parent vanilla version id for loader profiles (Fabric); empty for vanilla installs. */
+    val inheritsFrom: String = "",
+    /**
+     * Maven-style relative paths (under `libraries/`) of this version's own library jars —
+     * the launch classpath is built from exactly these, never from the whole shared libraries dir.
+     */
+    val libraries: List<String> = emptyList(),
 )
 
 class GameInstaller(private val paths: LauncherPaths, private val mojang: MojangApi) {
@@ -91,6 +98,7 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
             val applicable = libraries.filter { allowedOnLinux(it.jsonObject["rules"] as? JsonArray) }
             val libJobs = mutableListOf<Pair<String, File>>()
             val seenLibs = HashSet<String>()
+            val libPaths = ArrayList<String>()
             var libExisting = 0
             for (lib in applicable) {
                 val artifact = lib.jsonObject["downloads"]?.jsonObject?.get("artifact")?.jsonObject
@@ -100,6 +108,7 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
                     libExisting++
                     continue
                 }
+                libPaths += libPath
                 val dest = File(paths.librariesDir, libPath)
                 val libSize = artifact["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
                 if (dest.exists() && dest.length() > 0L && (libSize == 0L || dest.length() == libSize)) {
@@ -158,7 +167,7 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
 
             JsonFiles.write(
                 File(versionDir, "disco-version.json"),
-                InstalledVersionInfo(versionId, mainClass, assetIndexId),
+                InstalledVersionInfo(versionId, mainClass, assetIndexId, libraries = libPaths),
             )
             _progress.value = Progress.Done("$versionId kuruldu")
             Result.success(clientJar)

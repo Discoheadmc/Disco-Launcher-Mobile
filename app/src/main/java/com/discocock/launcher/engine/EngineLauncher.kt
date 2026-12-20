@@ -310,8 +310,10 @@ class EngineLauncher(
         val jnaDir = File(assets.jnaDir, "arm64-v8a")
         val cache = assets.cacheDir.apply { mkdirs() }
         val instanceDir = File(paths.root, instance.id).apply { mkdirs() }
-        val versionDir = File(paths.versionsDir, instance.versionId)
-        val clientJar = File(versionDir, "${instance.versionId}.jar")
+        // Loader profiles (Fabric) have no jar of their own; use the parent version's client jar.
+        val clientVersion = info.inheritsFrom.ifBlank { instance.versionId }
+        val versionDir = File(paths.versionsDir, clientVersion)
+        val clientJar = File(versionDir, "$clientVersion.jar")
 
         setupNative(jre, instanceDir, screenWidth, screenHeight, renderer, log)
 
@@ -320,14 +322,21 @@ class EngineLauncher(
             ?.sortedBy { jarOrder(it.name) }
             ?.joinToString(":") { it.absolutePath }
             .orEmpty()
-        val libraryJars = paths.librariesDir.walkTopDown()
-            .filter { f ->
-                f.isFile && f.extension == "jar" &&
-                    !f.path.replace('\\', '/').contains("/org/lwjgl/") &&
-                    !f.name.contains("-natives-")
-            }
-            .map { it.absolutePath }
-            .toList()
+        // Only this version's own library jars: the shared libraries dir holds the jars of every
+        // installed Minecraft version, and mixing them breaks newer versions (e.g. an old
+        // DataFixerUpper shadowing the new one -> NoSuchMethodError).
+        val libraryJars = if (info.libraries.isNotEmpty()) {
+            info.libraries
+                .map { File(paths.librariesDir, it) }
+                .filter { f -> f.isFile && !isExcludedLibrary(f) }
+                .map { it.absolutePath }
+        } else {
+            // Legacy installs (no library list stored): fall back to the whole libraries dir.
+            paths.librariesDir.walkTopDown()
+                .filter { f -> f.isFile && f.extension == "jar" && !isExcludedLibrary(f) }
+                .map { it.absolutePath }
+                .toList()
+        }
         val classpath = listOf(lwjglJars, clientJar.absolutePath)
             .plus(libraryJars)
             .filter { it.isNotBlank() }
@@ -451,6 +460,10 @@ class EngineLauncher(
         android.util.Log.i("DiscoEngine", "VMLauncher.launchJVM returned $code")
         return code
     }
+
+    /** LWJGL modules come from the bundled Android fork; native classifier jars are never on the classpath. */
+    private fun isExcludedLibrary(f: File): Boolean =
+        f.path.replace('\\', '/').contains("/org/lwjgl/") || f.name.contains("-natives-")
 
     private fun jarOrder(name: String): Int = when {
         name == "lwjgl.jar" -> 0

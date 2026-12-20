@@ -1,6 +1,8 @@
 package com.discocock.launcher.game
 
 import android.content.Context
+import com.discocock.launcher.data.Instance
+import com.discocock.launcher.data.InstancesRepository
 import com.discocock.launcher.download.DownloadService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,9 +25,11 @@ class DownloadManager(
     private val installer: GameInstaller,
     private val runtimes: RuntimeManager,
     private val mrpackInstaller: MrpackInstaller,
+    private val instances: InstancesRepository,
+    private val fabric: FabricInstaller,
 ) {
 
-    enum class Kind { VERSION, RUNTIME, MODPACK }
+    enum class Kind { VERSION, RUNTIME, MODPACK, FABRIC }
 
     data class ActiveDownload(
         val id: String,
@@ -45,6 +49,24 @@ class DownloadManager(
         val id = "version:$versionId"
         start(id, ActiveDownload(id, "Sürüm: $versionId", Kind.VERSION)) {
             installer.installVanilla(versionId, versionUrl, includeAssets = true)
+        }
+    }
+
+    /**
+     * Installs Fabric for [instance] in the background: ensures the vanilla
+     * parent version (a no-op for files that are already present), installs the
+     * loader profile and then records the loader version on the instance.
+     */
+    fun installFabric(instance: Instance) {
+        val id = "fabric:${instance.id}"
+        start(id, ActiveDownload(id, "Fabric → ${instance.name}", Kind.FABRIC)) {
+            val vanilla = installer.installVanilla(instance.versionId, includeAssets = true)
+            if (vanilla.isFailure) return@start
+            val loader = fabric.installFabric(instance.versionId).getOrNull() ?: return@start
+            val current = instances.instances.value.firstOrNull { it.id == instance.id } ?: instance
+            instances.update(
+                current.copy(loader = InstancesRepository.LOADER_FABRIC, loaderVersion = loader),
+            )
         }
     }
 
