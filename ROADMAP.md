@@ -38,8 +38,12 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
 + input köprüsü + JNI ile JVM başlatma gerekir. Bu nedenle runtime,
 **GPL-3.0** lisanslı Zalith Launcher 2 / PojavLauncher C katmanından türetilecek.
 
-- [ ] NDK 27 + CMake ile JNI katmanını projeye ekle (`jre_launcher`, `egl_bridge`,
-      `sdl_hook`, `input_bridge`, `awt_bridge` — Zalith/Pojav kaynaklarından, atıflarla)
+- [x] **JNI katmanı projeye dahil ve NPK ile derleniyor**: Zalith/Pojav `jni/` kaynakları (`jre_launcher`, `egl_bridge`,
+      `input_bridge_v3`, `sdl_hook`, `awt_bridge`, ctxbridges, jsound, flite…) → `libpojavexec.so`, `libexithook.so`,
+      `libpojavexec_awt.so`, `libdriver_helper.so`, `libvulkan_check.so`, `liblinkerhook.so`, `libjsound.so`, `libbytehook.so`
+      (paket adı `com_discocock_launcher`'a uyarlandı, NDK 27 + bytehook prefab)
+- [ ] Java köprü sınıfları (`ZLBridge`, `LoggerBridge`, `ZLNativeInvoker`, `SdlBridge`, `VulkanChecker`, `FliteTts`)
+      ve JNI çağrı sarmalayıcıları
 - [ ] LWJGL-Android: Zalith LWJGL fork'unun jar'ları + native kütüphaneleri assets'e ekle
 - [ ] Runtime bileşenleri: JRE 17/21 (caciocavallo, JNA, authlib-injector) paketleme
 - [ ] Yeni başlatma akışı: `JNI_CreateJavaVM` ile aynı süreçte JVM + GL surface

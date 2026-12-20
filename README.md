@@ -91,6 +91,7 @@ app/src/main/java/com/discocock/launcher/
 ├── ui/        # Compose: tema (Disco paleti), components/Glass (cam kütüphanesi),
 │              # DiscoLauncherApp (sidebar + top bar kabuğu), 6 ekran
 └── util/      # LauncherPaths, NetFiles (iptal edilebilir indirme), JsonFiles
+app/src/main/jni/   # GPL-3.0 runtime native katmanı (Zalith Launcher 2 / PojavLauncher türevi, NDK ndkBuild)
 ```
 </details>
 

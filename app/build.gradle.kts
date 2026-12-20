@@ -8,17 +8,28 @@ plugins {
 android {
     namespace = "com.discocock.launcher"
     compileSdk = 35
+    ndkVersion = "27.1.12297006"
 
     defaultConfig {
         applicationId = "com.discocock.launcher"
         minSdk = 26
         // targetSdk stays at 28 on purpose: it keeps exec() of the extracted
         // JRE binary allowed on Android 10+ (W^X restriction only applies to
-        // apps targeting >= 29), which lets the process-based game runtime
-        // boot. Phase 2 (JNI runtime) will raise this.
+        // apps targeting >= 29). The JNI runtime will allow raising this.
         targetSdk = 28
         versionCode = 2
         versionName = "0.2.0"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    // GPL-3.0 game runtime native layer (derived from Zalith Launcher 2 / PojavLauncher — see NOTICE).
+    externalNativeBuild {
+        ndkBuild {
+            path = file("src/main/jni/Android.mk")
+        }
     }
 
     buildTypes {
@@ -38,8 +49,13 @@ android {
     }
     buildFeatures {
         compose = true
+        prefab = true
     }
     packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts += listOf("**/libbytehook.so")
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
@@ -73,6 +89,9 @@ dependencies {
 
     // Async image loading (Modrinth store icons).
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Native hooking library used by the runtime's exit hook (prefab package for ndkBuild).
+    implementation("com.bytedance:bytehook:1.0.10")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
