@@ -1,4 +1,4 @@
-plugins {
+﻿plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -13,19 +13,21 @@ android {
     defaultConfig {
         applicationId = "com.discocock.launcher"
         minSdk = 26
-        // targetSdk stays at 28 on purpose: it keeps exec() of the extracted
-        // JRE binary allowed on Android 10+ (W^X restriction only applies to
-        // apps targeting >= 29). The JNI runtime will allow raising this.
-        targetSdk = 28
-        versionCode = 4
-        versionName = "0.4.0"
+        // targetSdk 34: the game runtime is loaded in-process (dlopen of libjli/libjvm
+        // from internal storage, same approach as Zalith Launcher 2 at targetSdk 34),
+        // so it no longer depends on the targetSdk 28 exec() exemption. Only the
+        // diagnostic probeExec and legacy GameLauncher still exec bin/java from app
+        // storage and are blocked by W^X on Android 10+.
+        targetSdk = 34
+        versionCode = 5
+        versionName = "0.5.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
     }
 
-    // GPL-3.0 game runtime native layer (derived from Zalith Launcher 2 / PojavLauncher — see NOTICE).
+    // GPL-3.0 game runtime native layer (derived from Zalith Launcher 2 / PojavLauncher â€” see NOTICE).
     externalNativeBuild {
         ndkBuild {
             path = file("src/main/jni/Android.mk")
@@ -55,6 +57,11 @@ android {
         jniLibs {
             useLegacyPackaging = true
             pickFirsts += listOf("**/libbytehook.so")
+            // Executable helpers for child JRE processes (must stay runnable, not stripped).
+            keepDebugSymbols += listOf(
+                "**/libdiscojava*.so",
+                "**/libdiscojspawn*.so",
+            )
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

@@ -43,11 +43,17 @@ import com.discocock.launcher.engine.GameRenderers
 import com.discocock.launcher.ui.components.Eyebrow
 import com.discocock.launcher.ui.components.GlassButton
 import com.discocock.launcher.ui.components.GlassCard
+import com.discocock.launcher.ui.components.GlassChip
 import com.discocock.launcher.ui.components.GlassDivider
 import com.discocock.launcher.ui.components.GlassShapeSmall
 import com.discocock.launcher.ui.components.glass
 import com.discocock.launcher.ui.theme.AccentChoices
 import com.discocock.launcher.ui.theme.DiscoOnSurfaceMuted
+import com.discocock.launcher.util.AppLanguage
+import com.discocock.launcher.util.Loc
+import com.discocock.launcher.util.displayLabel
+import com.discocock.launcher.util.setLanguage
+import com.discocock.launcher.util.t
 import kotlinx.coroutines.launch
 
 /** Launcher + appearance settings. */
@@ -60,6 +66,7 @@ fun SettingsScreen() {
     val accent by container.settings.accentColor.collectAsState(initial = "indigo")
     val launchButtonHex by container.settings.launchButtonColor.collectAsState(initial = "")
     val clientId by container.settings.microsoftClientId.collectAsState(initial = "")
+    val curseForgeKey by container.settings.curseForgeApiKey.collectAsState(initial = "")
     val defaultMemory by container.settings.defaultMemoryMb.collectAsState(initial = 2048)
     val jvmArgs by container.settings.extraJvmArgs.collectAsState(initial = "")
     val preferredRuntime by container.settings.preferredRuntime.collectAsState(initial = "")
@@ -68,11 +75,13 @@ fun SettingsScreen() {
 
     var launchButtonInput by remember { mutableStateOf(launchButtonHex) }
     var clientInput by remember { mutableStateOf(clientId) }
+    var curseForgeInput by remember { mutableStateOf(curseForgeKey) }
     var jvmArgsInput by remember { mutableStateOf(jvmArgs) }
     var memoryInput by remember { mutableStateOf(defaultMemory.toFloat()) }
 
     LaunchedEffect(launchButtonHex) { launchButtonInput = launchButtonHex }
     LaunchedEffect(clientId) { clientInput = clientId }
+    LaunchedEffect(curseForgeKey) { curseForgeInput = curseForgeKey }
     LaunchedEffect(jvmArgs) { jvmArgsInput = jvmArgs }
     LaunchedEffect(defaultMemory) { memoryInput = defaultMemory.toFloat() }
 
@@ -84,13 +93,37 @@ fun SettingsScreen() {
             .padding(top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // ---------------- Dil / Language ----------------
+        GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
+            Eyebrow(t("Dil", "Language"))
+            Spacer(Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppLanguage.entries.forEach { lang ->
+                    GlassChip(
+                        text = lang.displayLabel(),
+                        selected = Loc.language == lang,
+                        onClick = { setLanguage(context, lang) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                t("Uygulama dili. Değişiklik anında uygulanır.", "App language. Applied immediately."),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
         // ---------------- Launcher ----------------
         GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
             Eyebrow("Launcher")
             Spacer(Modifier.height(10.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Varsayılan Java RAM", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(t("Varsayılan Java RAM", "Default Java RAM"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
                 Text(
                     "${memoryInput.toInt()} MB",
@@ -99,7 +132,7 @@ fun SettingsScreen() {
                 )
             }
             Text(
-                "Yeni instance'lar bu değerle oluşturulur",
+                t("Yeni instance'lar bu değerle oluşturulur", "New instances are created with this value"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -118,7 +151,7 @@ fun SettingsScreen() {
                 OutlinedTextField(
                     value = jvmArgsInput,
                     onValueChange = { jvmArgsInput = it },
-                    label = { Text("Ek JVM argümanları") },
+                    label = { Text(t("Ek JVM argümanları", "Extra JVM arguments")) },
                     placeholder = { Text("-XX:+UseG1GC") },
                     singleLine = true,
                     shape = GlassShapeSmall,
@@ -126,7 +159,7 @@ fun SettingsScreen() {
                 )
                 Spacer(Modifier.width(10.dp))
                 GlassButton(
-                    text = "Kaydet",
+                    text = t("Kaydet", "Save"),
                     onClick = { scope.launch { container.settings.setExtraJvmArgs(jvmArgsInput) } },
                     height = 42.dp,
                 )
@@ -139,14 +172,17 @@ fun SettingsScreen() {
             if (runtimes.isEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Kurulu runtime yok — bir instance oluşturunca cihazına uygun JRE otomatik indirilir.",
+                    t(
+                        "Kurulu runtime yok — bir instance oluşturunca cihazına uygun JRE otomatik indirilir.",
+                        "No runtime installed — creating an instance automatically downloads the right JRE for your device.",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             RuntimeOption(
-                label = "Otomatik",
-                description = "İlk kurulu runtime kullanılır",
+                label = t("Otomatik", "Automatic"),
+                description = t("İlk kurulu runtime kullanılır", "The first installed runtime is used"),
                 selected = preferredRuntime.isBlank(),
                 onClick = { scope.launch { container.settings.setPreferredRuntime("") } },
             )
@@ -162,18 +198,23 @@ fun SettingsScreen() {
             Spacer(Modifier.height(14.dp))
             GlassDivider()
             Spacer(Modifier.height(12.dp))
-            Text("Oyun Renderer'ı", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(t("Oyun Renderer'ı", "Game renderer"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             GameRenderers.all.forEach { option ->
                 RuntimeOption(
                     label = option.title,
-                    description = option.summary,
+                    description = when (option.key) {
+                        "gl4es" -> t("Varsayılan · en uyumlu", "Default · most compatible")
+                        "krypton" -> t("Daha yeni GL sarmalayıcı (opengles3)", "Newer GL wrapper (opengles3)")
+                        "mobileglues" -> t("Deneysel · GLES 3 / EGL sarmalayıcı", "Experimental · GLES 3 / EGL wrapper")
+                        else -> option.summary
+                    },
                     selected = renderer == option.key,
                     onClick = { scope.launch { container.settings.setRenderer(option.key) } },
                 )
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Bir sonraki oyun başlatmada uygulanır",
+                t("Bir sonraki oyun başlatmada uygulanır", "Applied the next time the game launches"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -181,20 +222,24 @@ fun SettingsScreen() {
 
         // ---------------- Pil ----------------
         GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
-            Eyebrow("Pil & Arka Plan")
+            Eyebrow(t("Pil & Arka Plan", "Battery & Background"))
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "İndirmeler ön plan servisiyle sürer (CPU kilitli, bildirim görünür). " +
-                            "Uzun indirmelerde Doze'a takılmamak için uygulamayı pil optimizasyonundan muaf tut.",
+                        t(
+                            "İndirmeler ön plan servisiyle sürer (CPU kilitli, bildirim görünür). " +
+                                "Uzun indirmelerde Doze'a takılmamak için uygulamayı pil optimizasyonundan muaf tut.",
+                            "Downloads run via a foreground service (CPU locked, notification visible). " +
+                                "Exempt the app from battery optimization so long downloads don't hit Doze.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Spacer(Modifier.width(12.dp))
                 GlassButton(
-                    text = "Muaf Tut",
+                    text = t("Muaf Tut", "Exempt"),
                     onClick = {
                         runCatching {
                             context.startActivity(
@@ -212,11 +257,11 @@ fun SettingsScreen() {
 
         // ---------------- Görünüm ----------------
         GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
-            Eyebrow("Görünüm")
+            Eyebrow(t("Görünüm", "Appearance"))
             Spacer(Modifier.height(10.dp))
-            Text("Vurgu rengi", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(t("Vurgu rengi", "Accent color"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Text(
-                "Masaüstü Disco Launcher'ın 8 renk seçicisi",
+                t("Masaüstü Disco Launcher'ın 8 renk seçicisi", "The desktop Disco Launcher's 8-color picker"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -235,27 +280,27 @@ fun SettingsScreen() {
                 OutlinedTextField(
                     value = launchButtonInput,
                     onValueChange = { launchButtonInput = it },
-                    label = { Text("Başlat butonu rengi (#RRGGBB)") },
-                    placeholder = { Text("Boş = tema rengi") },
+                    label = { Text(t("Başlat butonu rengi (#RRGGBB)", "Launch button color (#RRGGBB)")) },
+                    placeholder = { Text(t("Boş = tema rengi", "Empty = theme color")) },
                     singleLine = true,
                     shape = GlassShapeSmall,
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(10.dp))
                 GlassButton(
-                    text = "Kaydet",
+                    text = t("Kaydet", "Save"),
                     onClick = { scope.launch { container.settings.setLaunchButtonColor(launchButtonInput.trim()) } },
                     height = 42.dp,
                 )
                 TextButton(onClick = { scope.launch { container.settings.setLaunchButtonColor("") } }) {
-                    Text("Sıfırla", color = DiscoOnSurfaceMuted)
+                    Text(t("Sıfırla", "Reset"), color = DiscoOnSurfaceMuted)
                 }
             }
         }
 
         // ---------------- Microsoft ----------------
         GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
-            Eyebrow("Microsoft Hesabı")
+            Eyebrow(t("Microsoft Hesabı", "Microsoft Account"))
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
@@ -268,15 +313,50 @@ fun SettingsScreen() {
                 )
                 Spacer(Modifier.width(10.dp))
                 GlassButton(
-                    text = "Kaydet",
+                    text = t("Kaydet", "Save"),
                     onClick = { scope.launch { container.settings.setMicrosoftClientId(clientInput) } },
                     height = 42.dp,
                 )
             }
             Spacer(Modifier.height(6.dp))
             Text(
-                "Xbox Live destekli ücretsiz bir Azure uygulaması açıp client_id'yi buraya yapıştır; " +
-                    "Hesaplar ekranında Microsoft girişi etkinleşir.",
+                t(
+                    "Xbox Live destekli ücretsiz bir Azure uygulaması açıp client_id'yi buraya yapıştır; " +
+                        "Hesaplar ekranında Microsoft girişi etkinleşir.",
+                    "Create a free Azure app with Xbox Live support and paste its client_id here; " +
+                        "Microsoft sign-in is enabled on the Accounts screen.",
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // ---------------- CurseForge ----------------
+        GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
+            Eyebrow("CurseForge")
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = curseForgeInput,
+                    onValueChange = { curseForgeInput = it },
+                    label = { Text(t("CurseForge API anahtarı", "CurseForge API key")) },
+                    singleLine = true,
+                    shape = GlassShapeSmall,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(10.dp))
+                GlassButton(
+                    text = t("Kaydet", "Save"),
+                    onClick = { scope.launch { container.settings.setCurseForgeApiKey(curseForgeInput) } },
+                    height = 42.dp,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                t(
+                    "Kendi CurseForge API anahtarın (console.curseforge.com). Boşsa CurseForge araması kapalıdır.",
+                    "Your own CurseForge API key (console.curseforge.com). If empty, CurseForge search is disabled.",
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -284,11 +364,15 @@ fun SettingsScreen() {
 
         // ---------------- Hakkında ----------------
         GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {
-            Eyebrow("Hakkında")
+            Eyebrow(t("Hakkında", "About"))
             Spacer(Modifier.height(8.dp))
             Text(
-                "Disco Launcher Mobile 0.3.0 — XMCL tabanlı Disco Launcher'ın Android portu. " +
-                    "Kotlin + Jetpack Compose ile yazıldı; telemetri yok, reklam yok.",
+                t(
+                    "Disco Launcher Mobile 0.3.0 — XMCL tabanlı Disco Launcher'ın Android portu. " +
+                        "Kotlin + Jetpack Compose ile yazıldı; telemetri yok, reklam yok.",
+                    "Disco Launcher Mobile 0.3.0 — the Android port of the XMCL-based Disco Launcher. " +
+                        "Written in Kotlin + Jetpack Compose; no telemetry, no ads.",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

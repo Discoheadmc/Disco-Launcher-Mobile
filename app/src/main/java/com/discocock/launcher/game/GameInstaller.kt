@@ -33,13 +33,20 @@ data class InstalledVersionInfo(
     val versionId: String,
     val mainClass: String,
     val assetIndexId: String,
-    /** Parent vanilla version id for loader profiles (Fabric); empty for vanilla installs. */
+    /** Parent vanilla version id for loader profiles (Fabric/Forge/NeoForge); empty for vanilla installs. */
     val inheritsFrom: String = "",
     /**
      * Maven-style relative paths (under `libraries/`) of this version's own library jars —
      * the launch classpath is built from exactly these, never from the whole shared libraries dir.
      */
     val libraries: List<String> = emptyList(),
+    /**
+     * Loader profile JVM arguments (Forge/NeoForge `arguments.jvm`, may contain
+     * `${library_directory}` / `${classpath_separator}` / `${version_name}` placeholders).
+     */
+    val jvmArgs: List<String> = emptyList(),
+    /** Loader profile game arguments (Forge/NeoForge `arguments.game`), appended after the vanilla args. */
+    val gameArgs: List<String> = emptyList(),
 )
 
 class GameInstaller(private val paths: LauncherPaths, private val mojang: MojangApi) {

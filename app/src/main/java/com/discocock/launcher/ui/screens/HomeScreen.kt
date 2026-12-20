@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,7 +46,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -94,6 +95,8 @@ import com.discocock.launcher.ui.components.glass
 import com.discocock.launcher.ui.theme.DiscoOnSurfaceMuted
 import com.discocock.launcher.ui.theme.DiscoSuccess
 import com.discocock.launcher.ui.theme.DiscoViolet
+import com.discocock.launcher.util.Loc
+import com.discocock.launcher.util.t
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -149,12 +152,16 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                 val result = runCatching {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         container.transfer.export(ins, out).getOrThrow()
-                    } ?: error("Çıktı akışı açılamadı")
+                    } ?: error(Loc.t("Çıktı akışı açılamadı", "Could not open output stream"))
                 }
-                result.onSuccess { infoMessage = "Dışa aktarıldı: ${ins.name}.zip" }
-                    .onFailure {
-                        launchError = "Dışa aktarma başarısız: ${it.message ?: it.javaClass.simpleName}"
-                    }
+                result.onSuccess {
+                    infoMessage = Loc.t("Dışa aktarıldı: ${ins.name}.zip", "Exported: ${ins.name}.zip")
+                }.onFailure {
+                    launchError = Loc.t(
+                        "Dışa aktarma başarısız: ${it.message ?: it.javaClass.simpleName}",
+                        "Export failed: ${it.message ?: it.javaClass.simpleName}",
+                    )
+                }
             }
         }
     }
@@ -168,12 +175,16 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                 val result = runCatching {
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         container.transfer.import(input).getOrThrow()
-                    } ?: error("Girdi akışı açılamadı")
+                    } ?: error(Loc.t("Girdi akışı açılamadı", "Could not open input stream"))
                 }
-                result.onSuccess { infoMessage = "İçe aktarıldı: ${it.name}" }
-                    .onFailure {
-                        launchError = "İçe aktarma başarısız: ${it.message ?: it.javaClass.simpleName}"
-                    }
+                result.onSuccess {
+                    infoMessage = Loc.t("İçe aktarıldı: ${it.name}", "Imported: ${it.name}")
+                }.onFailure {
+                    launchError = Loc.t(
+                        "İçe aktarma başarısız: ${it.message ?: it.javaClass.simpleName}",
+                        "Import failed: ${it.message ?: it.javaClass.simpleName}",
+                    )
+                }
             }
         }
     }
@@ -186,7 +197,10 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
         runCatching { exportLauncher.launch("$fileName-disco.zip") }
             .onFailure {
                 pendingExport = null
-                launchError = "Dışa aktarma başlatılamadı: ${it.message}"
+                launchError = Loc.t(
+                    "Dışa aktarma başlatılamadı: ${it.message}",
+                    "Could not start export: ${it.message}",
+                )
             }
     }
 
@@ -292,18 +306,20 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
     if (showCreateDialog) {
         CreateInstanceDialog(
             onDismiss = { showCreateDialog = false },
-            onCreate = { name, versionId, useFabric ->
+            onCreate = { name, versionId, loader ->
                 scope.launch {
                     val memory = container.settings.defaultMemoryMb.first()
                     val created = container.instances.create(name, versionId, memory)
                     if (created.isSuccess) {
                         showCreateDialog = false
-                        // Zorunlu kurulum — arka planda çalışır, ekran değişse de sürer
-                        if (useFabric) {
-                            // installFabric önce vanilya ana sürümünü kurar, sonra Fabric profilini ekler.
-                            container.downloads.installFabric(created.getOrThrow())
-                        } else {
-                            container.downloads.installVersion(versionId)
+                        val instance = created.getOrThrow()
+                        // Zorunlu kurulum — arka planda çalışır, ekran değişse de sürer.
+                        // Loader kurulumları önce vanilya ana sürümünü kurar, sonra profili ekler.
+                        when (loader) {
+                            "fabric" -> container.downloads.installFabric(instance)
+                            "forge" -> container.downloads.installForge(instance)
+                            "neoforge" -> container.downloads.installNeoForge(instance)
+                            else -> container.downloads.installVersion(versionId)
                         }
                     }
                 }
@@ -321,7 +337,16 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                 detailInstance = null
                 quickLaunch(instance)
             },
-            onInstall = { container.downloads.installVersion(instance.versionId) },
+            onInstall = {
+                when (instance.loader) {
+                    "fabric" ->
+                        if (instance.loaderVersion.isNotBlank()) container.downloads.installFabric(instance)
+                        else container.downloads.installVersion(instance.versionId)
+                    "forge" -> container.downloads.installForge(instance)
+                    "neoforge" -> container.downloads.installNeoForge(instance)
+                    else -> container.downloads.installVersion(instance.versionId)
+                }
+            },
             onSave = { ram, server ->
                 scope.launch {
                     container.instances.update(
@@ -350,21 +375,22 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
         is GameLauncher.LaunchState.Failed -> {
             AlertDialog(
                 onDismissRequest = { container.launcher.acknowledge() },
-                title = { Text("Başlatılamadı") },
+                title = { Text(t("Başlatılamadı", "Launch failed")) },
                 text = { Text(state.message) },
                 confirmButton = {
-                    TextButton(onClick = { container.launcher.acknowledge() }) { Text("Tamam") }
+                    TextButton(onClick = { container.launcher.acknowledge() }) { Text(t("Tamam", "OK")) }
                 },
             )
         }
         is GameLauncher.LaunchState.Exited -> {
             AlertDialog(
                 onDismissRequest = { container.launcher.acknowledge() },
-                title = { Text("Oyun çıktı — kod ${state.code}") },
+                title = { Text(t("Oyun çıktı — kod ${state.code}", "Game exited — code ${state.code}")) },
                 text = {
                     Column {
                         Text(
-                            if (state.code == 0) "Normal çıkış." else "JVM çalıştı ve sonlandı.",
+                            if (state.code == 0) t("Normal çıkış.", "Normal exit.")
+                            else t("JVM çalıştı ve sonlandı.", "JVM ran and terminated."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -378,13 +404,13 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { container.launcher.acknowledge() }) { Text("Tamam") }
+                    TextButton(onClick = { container.launcher.acknowledge() }) { Text(t("Tamam", "OK")) }
                 },
                 dismissButton = {
                     TextButton(onClick = {
                         showLog = true
                         container.launcher.acknowledge()
-                    }) { Text("Tüm log") }
+                    }) { Text(t("Tüm log", "Full log")) }
                 },
             )
         }
@@ -402,18 +428,18 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
     launchError?.let { message ->
         AlertDialog(
             onDismissRequest = { launchError = null },
-            title = { Text("Hata") },
+            title = { Text(t("Hata", "Error")) },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { launchError = null }) { Text("Tamam") } },
+            confirmButton = { TextButton(onClick = { launchError = null }) { Text(t("Tamam", "OK")) } },
         )
     }
 
     infoMessage?.let { message ->
         AlertDialog(
             onDismissRequest = { infoMessage = null },
-            title = { Text("Tamamlandı") },
+            title = { Text(t("Tamamlandı", "Done")) },
             text = { Text(message) },
-            confirmButton = { TextButton(onClick = { infoMessage = null }) { Text("Tamam") } },
+            confirmButton = { TextButton(onClick = { infoMessage = null }) { Text(t("Tamam", "OK")) } },
         )
     }
 }
@@ -441,7 +467,10 @@ private fun HeroCard(
                 .background(Brush.radialGradient(listOf(accent.copy(alpha = 0.38f), Color.Transparent))),
         )
         Column(Modifier.fillMaxSize().padding(22.dp)) {
-            Eyebrow(if (account != null) "Hoş geldin, ${account.username}" else "Hoş geldin")
+            Eyebrow(
+                if (account != null) t("Hoş geldin, ${account.username}", "Welcome, ${account.username}")
+                else t("Hoş geldin", "Welcome"),
+            )
             Spacer(Modifier.height(6.dp))
             Text(
                 "Minecraft Java",
@@ -455,7 +484,10 @@ private fun HeroCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Dünyalar seni bekliyor. Bir sürüm seç, gerisini bize bırak.",
+                t(
+                    "Dünyalar seni bekliyor. Bir sürüm seç, gerisini bize bırak.",
+                    "Worlds are waiting for you. Pick a version and leave the rest to us.",
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -464,12 +496,12 @@ private fun HeroCard(
             Spacer(Modifier.weight(1f))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GradientButton(
-                    text = "Yeni Instance",
+                    text = t("Yeni Instance", "New Instance"),
                     icon = Icons.Rounded.Add,
                     onClick = onNewInstance,
                 )
                 GlassButton(
-                    text = "Sürümler",
+                    text = t("Sürümler", "Versions"),
                     icon = Icons.Rounded.Inventory2,
                     onClick = onOpenVersions,
                 )
@@ -491,9 +523,9 @@ private fun FeaturedVersionCard(
     val accent = MaterialTheme.colorScheme.primary
     Column(modifier.glass(GlassShape).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Eyebrow("Minecraft Sürümü")
+            Eyebrow(t("Minecraft Sürümü", "Minecraft Version"))
             Spacer(Modifier.weight(1f))
-            GlassChip("EN YENİ", selected = true)
+            GlassChip(t("EN YENİ", "LATEST"), selected = true)
         }
         Spacer(Modifier.height(10.dp))
         when {
@@ -501,12 +533,16 @@ private fun FeaturedVersionCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(10.dp))
-                    Text("Sürüm listesi yükleniyor…", style = MaterialTheme.typography.bodySmall, color = DiscoOnSurfaceMuted)
+                    Text(
+                        t("Sürüm listesi yükleniyor…", "Loading version list…"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DiscoOnSurfaceMuted,
+                    )
                 }
             }
             error != null -> {
                 Text(
-                    "Sürüm listesi alınamadı.",
+                    t("Sürüm listesi alınamadı.", "Could not fetch the version list."),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -528,7 +564,10 @@ private fun FeaturedVersionCard(
                     maxLines = 1,
                 )
                 Text(
-                    "En son kararlı sürüm · ${latest.releaseTime.take(10)}",
+                    t(
+                        "En son kararlı sürüm · ${latest.releaseTime.take(10)}",
+                        "Latest stable release · ${latest.releaseTime.take(10)}",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -539,7 +578,7 @@ private fun FeaturedVersionCard(
         Spacer(Modifier.weight(1f))
         when {
             error != null -> GlassButton(
-                text = "Tekrar dene",
+                text = t("Tekrar dene", "Retry"),
                 onClick = onRetry,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -553,10 +592,10 @@ private fun FeaturedVersionCard(
             ) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("İniyor…", style = MaterialTheme.typography.labelLarge, color = accent)
+                Text(t("İniyor…", "Downloading…"), style = MaterialTheme.typography.labelLarge, color = accent)
             }
             else -> GradientButton(
-                text = "Yükle",
+                text = t("Yükle", "Download"),
                 icon = Icons.Rounded.Download,
                 onClick = onDownload,
                 enabled = latest != null,
@@ -580,12 +619,15 @@ private fun DownloadsPanel(
             Icon(Icons.Rounded.Download, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text(
-                "Arka plan indirmeleri (${activeDownloads.size})",
+                t(
+                    "Arka plan indirmeleri (${activeDownloads.size})",
+                    "Background downloads (${activeDownloads.size})",
+                ),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            GlassChip("Tümünü durdur", onClick = onCancelAll)
+            GlassChip(t("Tümünü durdur", "Stop all"), onClick = onCancelAll)
         }
         if (installProgress is GameInstaller.Progress.Working) {
             Spacer(Modifier.height(10.dp))
@@ -598,7 +640,10 @@ private fun DownloadsPanel(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Sürüm — ${installProgress.stage} — ${installProgress.current}/${installProgress.total}",
+                t(
+                    "Sürüm — ${installProgress.stage} — ${installProgress.current}/${installProgress.total}",
+                    "Version — ${installProgress.stage} — ${installProgress.current}/${installProgress.total}",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -614,8 +659,12 @@ private fun DownloadsPanel(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Java runtime — ${runtimeProgress.stage} — " +
-                    "${runtimeProgress.downloaded / (1024 * 1024)}/${runtimeProgress.total / (1024 * 1024)} MB",
+                t(
+                    "Java runtime — ${runtimeProgress.stage} — " +
+                        "${runtimeProgress.downloaded / (1024 * 1024)}/${runtimeProgress.total / (1024 * 1024)} MB",
+                    "Java runtime — ${runtimeProgress.stage} — " +
+                        "${runtimeProgress.downloaded / (1024 * 1024)}/${runtimeProgress.total / (1024 * 1024)} MB",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -631,7 +680,7 @@ private fun DownloadsPanel(
                 IconButton(onClick = { onCancel(dl.id) }) {
                     Icon(
                         Icons.Rounded.Close,
-                        contentDescription = "Durdur",
+                        contentDescription = t("Durdur", "Stop"),
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(18.dp),
                     )
@@ -652,10 +701,10 @@ private fun InstancesSection(
     onImport: () -> Unit,
 ) {
     Column(modifier) {
-        SectionTitle("Sürümleriniz") {
+        SectionTitle(t("Sürümleriniz", "Your instances")) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassChip("İçe Aktar", onClick = onImport)
-                GlassChip("+ Yeni", onClick = onNew)
+                GlassChip(t("İçe Aktar", "Import"), onClick = onImport)
+                GlassChip(t("+ Yeni", "+ New"), onClick = onNew)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -663,10 +712,10 @@ private fun InstancesSection(
             GlassCard(Modifier.fillMaxWidth().height(148.dp), contentPadding = PaddingValues(20.dp)) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Henüz sürüm yok", style = MaterialTheme.typography.titleSmall)
+                        Text(t("Henüz sürüm yok", "No instances yet"), style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "+ Yeni ile ilk instance'ını oluştur",
+                            t("+ Yeni ile ilk instance'ını oluştur", "Create your first instance with + New"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -734,8 +783,12 @@ private fun InstanceTile(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "Minecraft ${instance.versionId} · ${instance.javaMemoryMb} MB" +
-                        if (instance.loader == "fabric") " · Fabric" else "",
+                    "Minecraft ${instance.versionId} · ${instance.javaMemoryMb} MB" + when (instance.loader) {
+                        "fabric" -> " · Fabric"
+                        "forge" -> " · Forge"
+                        "neoforge" -> " · NeoForge"
+                        else -> ""
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -751,7 +804,7 @@ private fun InstanceTile(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        if (installed) "Kurulu" else "Kurulmadı",
+                        if (installed) t("Kurulu", "Installed") else t("Kurulmadı", "Not installed"),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (installed) DiscoSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -766,7 +819,7 @@ private fun InstanceTile(
                     .clickable(onClick = onLaunch),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "Başlat", tint = accent, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = t("Başlat", "Launch"), tint = accent, modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -783,9 +836,12 @@ private fun AccountColumn(
     val accent = MaterialTheme.colorScheme.primary
     GlassCard(modifier, contentPadding = PaddingValues(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Eyebrow("Hesap")
+            Eyebrow(t("Hesap", "Account"))
             Spacer(Modifier.weight(1f))
-            GlassChip(if (account != null) "Değiştir" else "Ekle", onClick = onOpenAccounts)
+            GlassChip(
+                if (account != null) t("Değiştir", "Switch") else t("Ekle", "Add"),
+                onClick = onOpenAccounts,
+            )
         }
         Spacer(Modifier.height(12.dp))
         if (account != null) {
@@ -795,7 +851,8 @@ private fun AccountColumn(
                 Column {
                     Text(account.username, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (account.type == Account.TYPE_MICROSOFT) "Microsoft hesabı" else "Çevrimdışı hesap",
+                        if (account.type == Account.TYPE_MICROSOFT) t("Microsoft hesabı", "Microsoft account")
+                        else t("Çevrimdışı hesap", "Offline account"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -806,9 +863,9 @@ private fun AccountColumn(
                 AccountAvatar(null, size = 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column {
-                    Text("Hesap yok", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(t("Hesap yok", "No account"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Oyunu başlatmak için hesap ekle",
+                        t("Oyunu başlatmak için hesap ekle", "Add an account to launch the game"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -824,7 +881,8 @@ private fun AccountColumn(
             Column(Modifier.weight(1f)) {
                 Text("Java Runtime", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 Text(
-                    runtime?.let { "${it.name} · ${it.version}" } ?: "Gömülü JRE 17 / 21 · otomatik seçilir",
+                    runtime?.let { "${it.name} · ${it.version}" }
+                        ?: t("Gömülü JRE 17 / 21 · otomatik seçilir", "Bundled JRE 17 / 21 · selected automatically"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -840,10 +898,11 @@ private fun AccountColumn(
 // Dialogs
 // ---------------------------------------------------------------------------------------------
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateInstanceDialog(
     onDismiss: () -> Unit,
-    onCreate: (name: String, versionId: String, useFabric: Boolean) -> Unit,
+    onCreate: (name: String, versionId: String, loader: String) -> Unit,
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as DiscoApplication).container
@@ -851,7 +910,8 @@ private fun CreateInstanceDialog(
     var releaseIds by remember { mutableStateOf<List<ManifestVersion>>(emptyList()) }
     var filter by remember { mutableStateOf("") }
     var selectedVersion by remember { mutableStateOf<String?>(null) }
-    var useFabric by remember { mutableStateOf(false) }
+    // Loader: "" (vanilla), "fabric", "forge" or "neoforge".
+    var loader by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -862,6 +922,13 @@ private fun CreateInstanceDialog(
         loading = false
         error = manifest.exceptionOrNull()?.message
     }
+
+    val loaderUnsupported = selectedVersion?.let { version ->
+        when (loader) {
+            "forge", "neoforge" -> !container.forgeInstaller.isSupported(loader, version)
+            else -> false
+        }
+    } == true
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -875,15 +942,15 @@ private fun CreateInstanceDialog(
                 .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
                 .padding(horizontal = 22.dp, vertical = 16.dp),
         ) {
-            Text("Yeni Instance", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(t("Yeni Instance", "New Instance"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                // Left column: fields + Fabric switch
+                // Left column: fields + loader selection
                 Column(Modifier.width(280.dp)) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
-                        label = { Text("Instance adı") },
+                        label = { Text(t("Instance adı", "Instance name")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -891,26 +958,59 @@ private fun CreateInstanceDialog(
                     OutlinedTextField(
                         value = filter,
                         onValueChange = { filter = it },
-                        label = { Text("Sürüm filtrele") },
+                        label = { Text(t("Sürüm filtrele", "Filter versions")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                "Fabric yükleyici",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
+                    Text(
+                        t("Yükleyici", "Loader"),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        GlassChip(t("Yok", "None"), selected = loader.isEmpty(), onClick = { loader = "" })
+                        GlassChip("Fabric", selected = loader == "fabric", onClick = { loader = "fabric" })
+                        GlassChip("Forge", selected = loader == "forge", onClick = { loader = "forge" })
+                        GlassChip("NeoForge", selected = loader == "neoforge", onClick = { loader = "neoforge" })
+                    }
+                    if (loader.isNotEmpty()) {
+                        val loaderHint = when (loader) {
+                            "fabric" -> t(
                                 "Fabric 1.14+ sürümlerini destekler.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                "Fabric supports 1.14+ versions.",
                             )
+                            "forge" -> t(
+                                "Forge: seçilen Minecraft sürümü için Forge sürümü bulunmalı.",
+                                "Forge: a Forge build must exist for the selected Minecraft version.",
+                            )
+                            "neoforge" -> t(
+                                "NeoForge: 1.20.2, 1.20.4, 1.20.6 ve 1.21.x sürümlerini destekler.",
+                                "NeoForge: supports 1.20.2, 1.20.4, 1.20.6 and 1.21.x versions.",
+                            )
+                            else -> ""
                         }
-                        Spacer(Modifier.width(8.dp))
-                        Switch(checked = useFabric, onCheckedChange = { useFabric = it })
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (loaderUnsupported) {
+                                t(
+                                    "$loaderHint Seçilen sürüm desteklenmiyor.",
+                                    "$loaderHint The selected version is not supported.",
+                                )
+                            } else {
+                                loaderHint
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (loaderUnsupported) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
                     }
                     error?.let {
                         Spacer(Modifier.height(4.dp))
@@ -923,10 +1023,13 @@ private fun CreateInstanceDialog(
                         if (loading) {
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Sürümler yükleniyor…", style = MaterialTheme.typography.bodySmall)
+                            Text(t("Sürümler yükleniyor…", "Loading versions…"), style = MaterialTheme.typography.bodySmall)
                         } else {
                             Text(
-                                "Bir sürüm seç" + (selectedVersion?.let { " · $it" } ?: ""),
+                                t(
+                                    "Bir sürüm seç" + (selectedVersion?.let { " · $it" } ?: ""),
+                                    "Select a version" + (selectedVersion?.let { " · $it" } ?: ""),
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -967,14 +1070,16 @@ private fun CreateInstanceDialog(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onDismiss) { Text("İptal") }
+                TextButton(onClick = onDismiss) { Text(t("İptal", "Cancel")) }
                 Spacer(Modifier.width(10.dp))
                 GradientButton(
-                    text = "Oluştur",
-                    enabled = name.isNotBlank() && selectedVersion != null,
+                    text = t("Oluştur", "Create"),
+                    enabled = name.isNotBlank() && selectedVersion != null && !loaderUnsupported,
                     onClick = {
                         val version = selectedVersion
-                        if (name.isNotBlank() && version != null) onCreate(name, version, useFabric)
+                        if (name.isNotBlank() && version != null && !loaderUnsupported) {
+                            onCreate(name, version, loader)
+                        }
                     },
                 )
             }
@@ -1006,10 +1111,10 @@ private fun InstanceDetailDialog(
         text = {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Sürüm ${instance.versionId}", style = MaterialTheme.typography.bodyMedium)
+                    Text(t("Sürüm ${instance.versionId}", "Version ${instance.versionId}"), style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.width(8.dp))
                     GlassChip(
-                        if (installed) "Kurulu" else "Kurulmadı",
+                        if (installed) t("Kurulu", "Installed") else t("Kurulmadı", "Not installed"),
                         selected = installed,
                     )
                 }
@@ -1032,14 +1137,17 @@ private fun InstanceDetailDialog(
                 OutlinedTextField(
                     value = editServer,
                     onValueChange = { editServer = it },
-                    label = { Text("Sunucu adresi (opsiyonel)") },
+                    label = { Text(t("Sunucu adresi (opsiyonel)", "Server address (optional)")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (!runtimeInstalled) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Java runtime kurulu değil — başlatma sırasında otomatik indirilir.",
+                        t(
+                            "Java runtime kurulu değil — başlatma sırasında otomatik indirilir.",
+                            "Java runtime is not installed — it will be downloaded automatically at launch.",
+                        ),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -1048,16 +1156,16 @@ private fun InstanceDetailDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { onSave(editRam.toInt(), editServer) }) { Text("Kaydet") }
+                TextButton(onClick = { onSave(editRam.toInt(), editServer) }) { Text(t("Kaydet", "Save")) }
                 TextButton(onClick = onShowLog) { Text("Log") }
                 if (instance.loader == "fabric") {
-                    TextButton(onClick = onOpenMods) { Text("Modlar") }
+                    TextButton(onClick = onOpenMods) { Text(t("Modlar", "Mods")) }
                 }
                 if (!installed) {
-                    TextButton(onClick = onInstall) { Text("Kur") }
+                    TextButton(onClick = onInstall) { Text(t("Kur", "Install")) }
                 }
                 GradientButton(
-                    text = "Başlat",
+                    text = t("Başlat", "Launch"),
                     icon = Icons.Rounded.PlayArrow,
                     onClick = onLaunch,
                     enabled = runtimeInstalled,
@@ -1068,10 +1176,10 @@ private fun InstanceDetailDialog(
         dismissButton = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
+                    Icon(Icons.Rounded.Delete, contentDescription = t("Sil", "Delete"), tint = MaterialTheme.colorScheme.error)
                 }
-                TextButton(onClick = onExport) { Text("Dışa Aktar") }
-                TextButton(onClick = onDismiss) { Text("Kapat") }
+                TextButton(onClick = onExport) { Text(t("Dışa Aktar", "Export")) }
+                TextButton(onClick = onDismiss) { Text(t("Kapat", "Close")) }
             }
         },
     )
@@ -1081,10 +1189,10 @@ private fun InstanceDetailDialog(
 private fun LogDialog(lines: List<String>, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Oyun günlüğü (${lines.size} satır)") },
+        title = { Text(t("Oyun günlüğü (${lines.size} satır)", "Game log (${lines.size} lines)")) },
         text = {
             if (lines.isEmpty()) {
-                Text("Henüz log yok.", style = MaterialTheme.typography.bodySmall, color = DiscoOnSurfaceMuted)
+                Text(t("Henüz log yok.", "No log yet."), style = MaterialTheme.typography.bodySmall, color = DiscoOnSurfaceMuted)
             } else {
                 LazyColumn(modifier = Modifier.height(320.dp)) {
                     items(lines) { line ->
@@ -1098,7 +1206,7 @@ private fun LogDialog(lines: List<String>, onDismiss: () -> Unit) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t("Kapat", "Close")) } },
     )
 }
 
@@ -1115,18 +1223,23 @@ private suspend fun launchHomeInstance(
 ) {
     val account = container.accounts.activeAccount()
     if (account == null) {
-        onError("Önce bir hesap ekle (Hesaplar sekmesi).")
+        onError(Loc.t("Önce bir hesap ekle (Hesaplar sekmesi).", "Add an account first (Accounts tab)."))
         return
     }
     if (!container.instances.isInstalled(instance)) {
         val result = container.installer.installVanilla(instance.versionId, includeAssets = true)
         if (result.isFailure) {
-            onError(result.exceptionOrNull()?.message ?: "Kurulum başarısız")
+            onError(result.exceptionOrNull()?.message ?: Loc.t("Kurulum başarısız", "Installation failed"))
             return
         }
     }
     if (container.installer.installedInfo(instance.versionId) == null) {
-        onError("Kurulum bilgisi bulunamadı — sürümü yeniden kur.")
+        onError(
+            Loc.t(
+                "Kurulum bilgisi bulunamadı — sürümü yeniden kur.",
+                "Installation info not found — reinstall the version.",
+            ),
+        )
         return
     }
     context.startActivity(GameActivity.createIntent(context, instance.id))

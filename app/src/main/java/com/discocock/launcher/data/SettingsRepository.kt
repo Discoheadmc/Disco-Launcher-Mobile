@@ -15,6 +15,7 @@ class SettingsRepository(private val context: Context) {
     private val accentKey = stringPreferencesKey("accent_color")
     private val launchButtonKey = stringPreferencesKey("launch_button_color")
     private val msClientIdKey = stringPreferencesKey("ms_client_id")
+    private val curseForgeKey = stringPreferencesKey("curseforge_api_key")
     private val memoryKey = intPreferencesKey("default_memory_mb")
     private val jvmArgsKey = stringPreferencesKey("extra_jvm_args")
     private val preferredRuntimeKey = stringPreferencesKey("preferred_runtime")
@@ -29,6 +30,10 @@ class SettingsRepository(private val context: Context) {
     /** Microsoft OAuth client id used by the device-code login flow. */
     val microsoftClientId: Flow<String> =
         context.settingsDataStore.data.map { it[msClientIdKey] ?: DEFAULT_MS_CLIENT_ID }
+
+    /** User's own CurseForge API key (console.curseforge.com); blank disables CurseForge search. */
+    val curseForgeApiKey: Flow<String> =
+        context.settingsDataStore.data.map { it[curseForgeKey] ?: "" }
 
     /** Default Java heap (-Xmx) for newly created instances, in MB. */
     val defaultMemoryMb: Flow<Int> = context.settingsDataStore.data.map { it[memoryKey] ?: 2048 }
@@ -52,6 +57,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMicrosoftClientId(value: String) {
         context.settingsDataStore.edit { it[msClientIdKey] = value.trim() }
+    }
+
+    suspend fun setCurseForgeApiKey(value: String) {
+        context.settingsDataStore.edit { it[curseForgeKey] = value.trim() }
     }
 
     suspend fun setDefaultMemoryMb(value: Int) {

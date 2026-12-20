@@ -60,7 +60,9 @@ import com.discocock.launcher.ui.components.GlassChip
 import com.discocock.launcher.ui.components.GlassShapeSmall
 import com.discocock.launcher.ui.components.GradientButton
 import com.discocock.launcher.ui.components.OnAccent
+import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.NetFiles
+import com.discocock.launcher.util.t
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -111,14 +113,14 @@ fun StoreScreen() {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Mod paketi ara…") },
+                placeholder = { Text(t("Mod paketi ara…", "Search modpacks…")) },
                 singleLine = true,
                 shape = GlassShapeSmall,
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = ""; search("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Temizle")
+                            Icon(Icons.Rounded.Close, contentDescription = t("Temizle", "Clear"))
                         }
                     }
                 },
@@ -127,7 +129,7 @@ fun StoreScreen() {
                 modifier = Modifier.weight(1f),
             )
             GradientButton(
-                text = "Ara",
+                text = t("Ara", "Search"),
                 icon = Icons.Rounded.Search,
                 onClick = { search(query) },
                 enabled = !loading,
@@ -138,10 +140,14 @@ fun StoreScreen() {
             if (loading) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
-                Text("Aranıyor…", style = MaterialTheme.typography.bodySmall)
+                Text(t("Aranıyor…", "Searching…"), style = MaterialTheme.typography.bodySmall)
             } else if (error == null && results.isNotEmpty()) {
                 Text(
-                    "${results.size} sonuç" + (if (query.isBlank()) " · popüler mod paketleri" else " · \"$query\""),
+                    t(
+                        "${results.size} sonuç" + (if (query.isBlank()) " · popüler mod paketleri" else " · \"$query\""),
+                        "${results.size} result${if (results.size == 1) "" else "s"}" +
+                            (if (query.isBlank()) " · popular modpacks" else " · \"$query\""),
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -158,7 +164,10 @@ fun StoreScreen() {
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Mod paketi — ${mp.stage} ${mp.current}/${mp.total}",
+                    t(
+                        "Mod paketi — ${mp.stage} ${mp.current}/${mp.total}",
+                        "Modpack — ${mp.stage} ${mp.current}/${mp.total}",
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -213,7 +222,7 @@ fun StoreScreen() {
                         Column {
                             Text(project.slug, style = MaterialTheme.typography.bodySmall)
                             Text(
-                                "${formatCount(project.downloads)} indirme",
+                                t("${formatCount(project.downloads)} indirme", "${formatCount(project.downloads)} downloads"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -226,7 +235,7 @@ fun StoreScreen() {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Sürümler yükleniyor…", style = MaterialTheme.typography.bodySmall)
+                            Text(t("Sürümler yükleniyor…", "Loading versions…"), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     LazyColumn(modifier = Modifier.height(200.dp)) {
@@ -246,7 +255,7 @@ fun StoreScreen() {
                                     )
                                 }
                                 GlassChip(
-                                    "Kur",
+                                    t("Kur", "Install"),
                                     selected = primaryFile != null && instances.isNotEmpty(),
                                     onClick = {
                                         if (primaryFile != null && instances.isNotEmpty()) installTarget = version
@@ -257,7 +266,10 @@ fun StoreScreen() {
                     }
                     if (instances.isEmpty()) {
                         Text(
-                            "Önce Ana Sayfada bir instance oluştur.",
+                            t(
+                                "Önce Ana Sayfada bir instance oluştur.",
+                                "Create an instance on the Home page first.",
+                            ),
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -265,7 +277,7 @@ fun StoreScreen() {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedProject = null }) { Text("Kapat") }
+                TextButton(onClick = { selectedProject = null }) { Text(t("Kapat", "Close")) }
             },
         )
     }
@@ -273,11 +285,11 @@ fun StoreScreen() {
     installTarget?.let { version ->
         AlertDialog(
             onDismissRequest = { installTarget = null },
-            title = { Text("Hangi instance'a kurulsun?") },
+            title = { Text(t("Hangi instance'a kurulsun?", "Install to which instance?")) },
             text = {
                 Column {
                     if (instances.isEmpty()) {
-                        Text("Instance yok.", color = MaterialTheme.colorScheme.error)
+                        Text(t("Instance yok.", "No instances."), color = MaterialTheme.colorScheme.error)
                     }
                     instances.forEach { instance ->
                         GlassCard(
@@ -306,7 +318,7 @@ fun StoreScreen() {
                                                 instance.name,
                                             )
                                         } catch (e: Exception) {
-                                            error = "İndirme hatası: ${e.message}"
+                                            error = Loc.t("İndirme hatası: ${e.message}", "Download error: ${e.message}")
                                         }
                                     }
                                 }
@@ -346,7 +358,7 @@ fun StoreScreen() {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { installTarget = null }) { Text("İptal") }
+                TextButton(onClick = { installTarget = null }) { Text(t("İptal", "Cancel")) }
             },
         )
     }
@@ -414,7 +426,7 @@ private fun ProjectCard(project: ModrinthProject, onClick: () -> Unit) {
                 )
                 Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlassChip("Mod Paketi", selected = true)
+                    GlassChip(t("Mod Paketi", "Modpack"), selected = true)
                     Spacer(Modifier.width(8.dp))
                     Icon(
                         Icons.Rounded.Download,

@@ -28,13 +28,19 @@ class EngineLauncher(
 
     /**
      * Which bundled Java runtime a Minecraft version needs:
-     * 1.20.5+ (and the newer year-based versions) require Java 21, older ones Java 17.
+     * 1.20.5+ require Java 21, older 1.x versions Java 17; the year-based
+     * versions (26.x and newer, e.g. 26.4.1) require Java 25 (java-runtime-epsilon).
      */
     fun javaVersionFor(versionId: String): Int {
-        val match = Regex("""^1\.(\d+)(?:\.(\d+))?""").find(versionId) ?: return 21
-        val minor = match.groupValues[1].toIntOrNull() ?: return 21
-        val patch = match.groupValues[2].toIntOrNull() ?: 0
-        return if (minor > 20 || (minor == 20 && patch >= 5)) 21 else 17
+        val legacy = Regex("""^1\.(\d+)(?:\.(\d+))?""").find(versionId)
+        if (legacy != null) {
+            val minor = legacy.groupValues[1].toIntOrNull() ?: return 21
+            val patch = legacy.groupValues[2].toIntOrNull() ?: 0
+            return if (minor > 20 || (minor == 20 && patch >= 5)) 21 else 17
+        }
+        val year = Regex("""^(\d+)\.\d+""").find(versionId)
+        val major = year?.groupValues?.get(1)?.toIntOrNull()
+        return if (major != null && major >= 25) 25 else 21
     }
 
     /** Directory used as HOME / working dir when no instance is involved (probe). */
@@ -50,12 +56,13 @@ class EngineLauncher(
         screenWidth: Int,
         screenHeight: Int,
         renderer: GameRenderer,
+        javaVersion: Int,
         log: (String) -> Unit,
     ) {
         val javaHome = jre.absolutePath
         val nativeLib = context.applicationInfo.nativeLibraryDir
-        val lwjglNatives = assets.lwjglNativesDir.absolutePath
-        val jnaDir = File(assets.jnaDir, "arm64-v8a")
+        val lwjglNatives = assets.lwjglNativesDirFor(javaVersion).absolutePath
+        val jnaDir = assets.jnaNativeDirFor(javaVersion)
         val cache = assets.cacheDir.apply { mkdirs() }
 
         // IMPORTANT: the LD_LIBRARY_PATH *environment variable* must NOT contain a
@@ -189,8 +196,8 @@ class EngineLauncher(
         val javaHome = jre.absolutePath
         val nativeLib = context.applicationInfo.nativeLibraryDir
         val cache = assets.cacheDir.apply { mkdirs() }
-        val lwjglNatives = assets.lwjglNativesDir.absolutePath
-        val jnaDir = File(assets.jnaDir, "arm64-v8a")
+        val lwjglNatives = assets.lwjglNativesDirFor(javaVersion).absolutePath
+        val jnaDir = assets.jnaNativeDirFor(javaVersion)
         // See setupNative(): the env LD_LIBRARY_PATH must stay free of libjvm.so dirs.
         val envLdPath = listOf(
             lwjglNatives, jnaDir.absolutePath, nativeLib,
@@ -277,7 +284,7 @@ class EngineLauncher(
      */
     fun probe(javaVersion: Int = 17, log: (String) -> Unit = {}): Int {
         val jre = assets.jreDir(javaVersion)
-        setupNative(jre, scratchHome(), 1280, 720, GameRenderers.fromKey("gl4es"), log)
+        setupNative(jre, scratchHome(), 1280, 720, GameRenderers.fromKey("gl4es"), javaVersion, log)
         val args = arrayOf(File(jre, "bin/java").absolutePath, "-version")
         android.util.Log.i("DiscoEngine", "probe: calling VMLauncher.launchJVM(${args.joinToString(" ")})")
         val code = VMLauncher.launchJVM(args)
@@ -306,8 +313,8 @@ class EngineLauncher(
         val jre = assets.jreDir(javaVersion)
         val javaHome = jre.absolutePath
         val nativeLib = context.applicationInfo.nativeLibraryDir
-        val lwjglNatives = assets.lwjglNativesDir.absolutePath
-        val jnaDir = File(assets.jnaDir, "arm64-v8a")
+        val lwjglNatives = assets.lwjglNativesDirFor(javaVersion).absolutePath
+        val jnaDir = assets.jnaNativeDirFor(javaVersion)
         val cache = assets.cacheDir.apply { mkdirs() }
         val instanceDir = File(paths.root, instance.id).apply { mkdirs() }
         // Loader profiles (Fabric) have no jar of their own; use the parent version's client jar.
@@ -315,10 +322,14 @@ class EngineLauncher(
         val versionDir = File(paths.versionsDir, clientVersion)
         val clientJar = File(versionDir, "$clientVersion.jar")
 
-        setupNative(jre, instanceDir, screenWidth, screenHeight, renderer, log)
+        setupNative(jre, instanceDir, screenWidth, screenHeight, renderer, javaVersion, log)
 
         // ---------------------------------------------------------------- arguments
-        val lwjglJars = assets.lwjglDir.listFiles { f -> f.isFile && f.name.endsWith(".jar") }
+        // The LWJGL2 compatibility jar (`lwjgl-lwjglx.jar`) also contains org.lwjgl.* classes; Forge's
+        // module bootstrapper rejects that split package ("Modules org.lwjgl and org.lwjgl.lwjglx
+        // export package org.lwjgl"), so loader profiles (jvmArgs present) leave it off the classpath.
+        val lwjglJars = assets.lwjglDirFor(javaVersion).listFiles { f -> f.isFile && f.name.endsWith(".jar") }
+            ?.filter { it.name != "lwjgl-lwjglx.jar" || info.jvmArgs.isEmpty() }
             ?.sortedBy { jarOrder(it.name) }
             ?.joinToString(":") { it.absolutePath }
             .orEmpty()
@@ -414,7 +425,32 @@ class EngineLauncher(
             "--add-opens=java.base/java.net=ALL-UNNAMED",
         )
         if (cacioBootJars.isNotEmpty()) args += "-Xbootclasspath/a:$cacioBootJars"
+        if (javaVersion >= 25) {
+            // Mirrors the 26.x version manifest JVM arguments: JDK 25 restricted native
+            // access (FFM in oshi-core-ffm, JNA), jdk.internal.misc exports and the
+            // native library path (26.2+ replaced it with ${natives_directory}/java).
+            args += listOf(
+                "-XX:StackShadowPages=32",
+                "--enable-native-access=ALL-UNNAMED",
+                "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+                "-Djava.library.path=$nativeLib:$lwjglNatives",
+            )
+        }
         args += extra
+        // Loader profile JVM arguments (Forge/NeoForge `arguments.jvm`) go before -cp;
+        // module-path/--add-modules options must precede the class path. Placeholders:
+        // ${library_directory}, ${classpath_separator}, ${version_name}, ${classpath}.
+        // Empty for vanilla/Fabric (no change to the launch line).
+        val librariesPath = paths.librariesDir.absolutePath
+        val expansionVersion = info.versionId.ifBlank { instance.versionId }
+        fun expandProfileArg(arg: String): String = arg
+            .replace("\${library_directory}", librariesPath)
+            .replace("\${classpath_separator}", ":")
+            .replace("\${version_name}", expansionVersion)
+            .replace("\${classpath}", classpath)
+        info.jvmArgs
+            .filter { it.isNotBlank() }
+            .mapTo(args) { expandProfileArg(it) }
         args += listOf("-cp", classpath, info.mainClass)
 
         // Game arguments (vanilla)
@@ -434,6 +470,10 @@ class EngineLauncher(
         if (instance.serverAddress.isNotBlank()) {
             args += listOf("--server", instance.serverAddress)
         }
+        // Loader profile game arguments (Forge/NeoForge `arguments.game`) go after the vanilla ones.
+        info.gameArgs
+            .filter { it.isNotBlank() }
+            .mapTo(args) { expandProfileArg(it) }
 
         // Log the command line with secrets redacted.
         val redacted = mutableListOf<String>()
@@ -467,7 +507,7 @@ class EngineLauncher(
 
     private fun jarOrder(name: String): Int = when {
         name == "lwjgl.jar" -> 0
-        name.startsWith("lwjgl-3.3.3-merged-modules") -> 1
+        name.startsWith("lwjgl-3.") && name.endsWith("-merged-modules.jar") -> 1
         name == "lwjgl-lwjglx.jar" -> 3
         else -> 2
     }

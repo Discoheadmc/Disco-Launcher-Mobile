@@ -66,9 +66,21 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
 - [x] **Fabric yükleyici** (`FabricInstaller`): meta.fabricmc.net'ten loader + profil, Maven kütüphaneleri, `inheritsFrom`
       profili, oluşturma diyaloğunda "Fabric yükleyici" anahtarı; 1.20.4 + Fabric Loader 0.20.1 cihazda açıldı (FPS 57)
 - [x] **Fabric API + mod yönetimi** (Aşama C'de tamamlandı: `ModsManager`, `ModsDialog`)
-- [ ] Forge / NeoForge kurulumu
-- [ ] LWJGL 3.4.1+ isteyen yeni sürümler (26.x) için sürüme göre LWJGL bileşeni seçimi
-- [ ] `targetSdk` yükseltmesi ve 16 KB sayfa hizalı native kütüphaneler
+- [x] **Forge / NeoForge kurulumu** (`ForgeInstaller`): resmi installer jar'ı gömülü JRE ile headless (`--installClient`)
+      çalıştırılıyor, profil JSON'u (`libraries`, `arguments.jvm/game`) parse edilip `disco-version.json`'a yazılıyor;
+      **Forge 1.20.4 (49.2.13) cihazda kuruldu ve açıldı (FPS 46, ModLauncher/forge_client)**; NeoForge aynı kod yolu
+      (1.20.2/1.20.4/1.20.6/1.21.x) — cihazda ayrıca denenmedi
+- [x] **targetSdk 34 + 16 KB hizalama**: `targetSdk = 34`, `allowNativeHeapPointerTagging="false"` (OpenJDK JVM'i için
+      gerekli), FGS `dataSync` izni + explicit tür, Android 13+ bildirim izni; kendi 12 NDK modülümüz
+      `-Wl,-z,max-page-size=16384` ile **0x4000** hizalı, `zipalign -P 16` doğrulandı; prebuilt AAR/JRE asset'leri
+      henüz 4 KB (yeniden derlenmeli)
+- [x] **W^X / exec çözümü (targetSdk 29+)**: JRE'nin `bin/java` ve `lib/jspawnhelper` ikilileri jniLibs'e executable
+      kopya (`libdiscojava17/21/25.so`, `libdiscojspawn*.so`) olarak konup symlink ile bağlanıyor; alt JVM'lere
+      `LD_PRELOAD=libdisconotag.so` (`mallopt` ile heap pointer tagging kapalı) veriliyor → Forge installer processor'ları
+      cihazda çalıştı
+- [ ] 26.x (Java 25 + LWJGL 3.4.x/SDL3): **JRE 25 (25.0.5.1), LWJGL 3.4.1 jar+native, JNA 5.19.1 gömüldü** ve
+      `EngineAssets`/`EngineLauncher`/`javaVersionFor` sürüme göre seçim yapıyor; **eksik: SDL3 Java host katmanı**
+      (`org.libsdl.app.*` + tam `SdlBridge` + `CallbackBridge.notifyLauncher` + input ikili yönlendirme) → 26.4.1 henüz açılmaz
 
 ## ⏳ Aşama C — Masaüstü ile parite (0.4.x)
 
@@ -76,25 +88,41 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
 - [x] **Mod yönetimi** (`ModsManager` + `ModsDialog`, iki panelli): Fabric API tek tuşla indirme, Modrinth mod arama
       (`searchMods`, sürüm + fabric filtreli) ve kurma, cihazdan `.jar` ekleme (SAF), aç/kapat (`.jar` ↔ `.jar.disabled`),
       silme; Fabric instance'ında 1.20.4 + Fabric API 0.97.3 + Lithium ile cihazda açıldı (FPS 51)
-- [ ] CurseForge mod arama (Modrinth hazır)
-- [ ] Forge / NeoForge kurulumu
-- [ ] CurseForge desteği (kullanıcının kendi API anahtarı)
-- [ ] Kaplama & pelerin yönetimi (yerel yggdrasil ucu ile çevrimdışı skin)
+- [x] **CurseForge desteği** (`CurseForgeApi`): kullanıcının kendi API anahtarı (Ayarlar → CurseForge API anahtarı),
+      ModsDialog'da Modrinth/CurseForge kaynak seçici, sürüm+loader filtreli arama ve dosya indirme
+      (`downloadUrl` null ise forgecdn yedeği); anahtar yoksa yönlendirici mesaj gösterilir
+- [x] **Forge / NeoForge kurulumu** (Forge 1.20.4 cihazda kuruldu ve açıldı; oluşturma diyaloğunda
+      Yok / Fabric / Forge / NeoForge seçimi)
+- [x] **Kaplama & pelerin yönetimi** (`SkinsRepository` + loopback `SkinServer` + `SkinManagerDialog`): çevrimdışı hesap
+      için PNG kaplama/pelerin, Slim model; oyun JVM'ine `-Dminecraft.api.env=custom` + `session.host=127.0.0.1:<port>`
+      verilir, `/publickeys`, `/session/minecraft/profile/<uuid>`, `/skin|cape/<uuid>.png` sunulur; cihazda authlib'in
+      profil isteği doğrulandı (oyun açılıyor, FPS 56)
 - [x] **instance dışa/içe aktarma** (`InstanceTransfer`): zip arşivi (`disco-instance.json` + instance klasörü, `logs`/`crash-reports`
       hariç), dışa aktarma SAF `CreateDocument` ile, içe aktarma `OpenDocument` + zip-slip koruması; cihazda doğrulandı
       (dışa aktar → içe aktar → iki modlu Fabric instance açıldı)
-- [ ] i18n (şu an yalnızca Türkçe)
+- [x] **i18n** (`util/Localization.kt`): Türkçe + İngilizce, `Loc.t(tr, en)` + kalıcı dil (Sistem/Türkçe/English, Ayarlar →
+      Dil ve üst barda hızlı TR/EN düğmesi); kabuk, tüm ekranlar/diyaloglar ve oyun içi HUD çevrildi (backend hata/progress
+      metinleri Türkçe kaldı)
 
-## Bilinen sınırlar (0.4.0)
+## Bilinen sınırlar (0.5.0)
 
 - Dokunmatik kontroller temel seviyede (sabit joystick + tuşlar); düzenleyici yok. Klavye ve gamepad destekleniyor.
-- Mod yönetimi yalnızca Fabric instance'ları için (Modrinth + cihazdan `.jar`); Forge/NeoForge ve CurseForge yok.
-- 26.x sürümleri **Java 25** ve LWJGL `3.4.3-mojang` (SDL) ister; gömülü JRE 17/21 ve LWJGL 3.3.3 ile açılmaz.
+- Mod yönetimi Fabric ve Forge/NeoForge instance'larında; CurseForge için kullanıcının kendi API anahtarı gerekir
+  (bazı modlarda `allowModDistribution=false` → indirme başarısız olabilir).
+- NeoForge kurulumu aynı `ForgeInstaller` kod yolunu kullanır; cihazda yalnız Forge 1.20.4 doğrulandı.
+- 26.x (ör. 26.4.1) **Java 25 + LWJGL 3.4.x (SDL3)** ister: JRE 25/LWJGL 3.4.1/JNA 5.19.1 gömülü ve seçim otomatik,
+  ancak SDL3 Java host katmanı olmadığı için 26.x henüz açılmaz.
 - 1.20.5+ sürümleri Java 21 ister; gömülü `jre-21` ile 1.21.1 cihazda açıldı.
 - Dışa aktarma yalnızca instance klasörünü (`saves`, `mods`, `config`…) taşır; sürüm kütüphaneleri/JRE hedef cihazda ayrıca kurulur.
 - Renderer'lar: GL4ES varsayılan ve akıcı; Krypton (NG-GL4ES) ve MobileGlues açılıyor ama bu cihazda yavaş.
-- `targetSdk` bilinçli olarak 28: JRE binary'lerinin `exec`'i ve eski davranışlar için; yükseltme ayrı iş.
-- JRE ve LWJGL bileşenleri APK'ya gömülüdür (APK ~132 MB); ileride isteğe bağlı indirmeye taşınabilir.
-- Native kütüphaneler 4 KB sayfa hizalı (debug derlemede Samsung 16 KB uyarısı gösterir; cihaz 4 KB).
+- `targetSdk` 34: `android:allowNativeHeapPointerTagging="false"` JVM için zorunlu (aksi halde OpenJDK `Pointer tag ...
+  truncated` ile çöker); `exec` gerektiren yardımcılar jniLibs'e executable kopyalanır (`libdiscojava*`/`libdiscojspawn*`)
+  ve symlink'lenir; alt JVM'lere `LD_PRELOAD=libdisconotag.so` verilir.
+- 16 KB sayfa hizalama: kendi 12 NDK modülümüz 0x4000 hizalı; JRE tarbalları, LWJGL native'leri, NG-GL4ES/MobileGlues/
+  SDL/SimpleFPEWrapper AAR'ları, bytehook ve bazı jniLibs hâlâ 4 KB → 16 KB sayfalı cihazlar için yeniden derlenmeli.
+- Kaplama/pelerin yalnız çevrimdışı hesaplar için (Microsoft hesaplarında Mojang oturumu korunur) ve oyun açılışında okunur;
+  oyun içi görünüm bu turda görsel olarak doğrulanmadı (authlib profil isteği doğrulandı).
+- JRE 17/21/25 + LWJGL 3.3.3/3.4.1 bileşenleri APK'ya gömülüdür (APK ~188 MB); ileride isteğe bağlı indirmeye taşınabilir.
 - SHA1 doğrulaması atlanıyor (indirmeler boyut kontrolüyle).
 - Microsoft client_id varsayılan boş — Ayarlar'dan girilmeli.
+- i18n: arayüz TR/EN; backend (installer/indirme/auth) hata ve ilerleme metinleri Türkçe.

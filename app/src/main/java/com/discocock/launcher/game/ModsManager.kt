@@ -113,13 +113,32 @@ class ModsManager(
         onProgress = onProgress,
     )
 
+    /** Downloads [url] into the instance's mods folder under a sanitized `.jar` name. */
+    suspend fun installFromUrl(
+        instance: Instance,
+        url: String,
+        fileName: String,
+        onProgress: (String) -> Unit = {},
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            onProgress("Mod indiriliyor")
+            val name = downloadIntoMods(instance, url, fileName, onProgress = onProgress)
+            onProgress("Mod kuruldu")
+            Result.success(name)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     /** Copies a user-picked file into the instance's mods folder as a `.jar`. */
     suspend fun addLocalMod(
         instance: Instance,
         input: InputStream,
         fileName: String,
     ): Result<String> = withContext(Dispatchers.IO) {
-        val name = sanitizeJarName(fileName)
+        val name = sanitizeFileName(fileName)
             ?: return@withContext Result.failure(IOException("Geçersiz dosya adı"))
         val dir = modsDir(instance)
         val dest = File(dir, name)
@@ -154,24 +173,8 @@ class ModsManager(
                 ?: return@withContext Result.failure(IOException(notFoundMessage))
             val file = pickPrimaryFile(version)
                 ?: return@withContext Result.failure(IOException("$label için indirilecek dosya bulunamadı"))
-            val fileName = sanitizeJarName(file.filename)
-                ?: return@withContext Result.failure(IOException("Geçersiz dosya adı: ${file.filename}"))
-            val dir = modsDir(instance)
-            val dest = File(dir, fileName)
-            if (!dest.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
-                return@withContext Result.failure(IOException("Geçersiz dosya yolu"))
-            }
             onProgress("$label indiriliyor")
-            var lastPercent = 0
-            NetFiles.download(file.url, dest) { downloaded, total ->
-                if (total > 0L) {
-                    val percent = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
-                    if (percent / 10 != lastPercent / 10) {
-                        lastPercent = percent
-                        onProgress("$label indiriliyor %$percent")
-                    }
-                }
-            }
+            val fileName = downloadIntoMods(instance, file.url, file.filename, label, onProgress)
             onProgress("$label kuruldu")
             Result.success(fileName)
         } catch (e: CancellationException) {
@@ -179,6 +182,37 @@ class ModsManager(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /**
+     * Sanitizes [fileName], checks the destination stays inside `<instance>/mods`
+     * and downloads [url] there with progress callbacks (every ~10%).
+     */
+    private suspend fun downloadIntoMods(
+        instance: Instance,
+        url: String,
+        fileName: String,
+        label: String = "Mod",
+        onProgress: (String) -> Unit = {},
+    ): String {
+        val name = sanitizeFileName(fileName)
+            ?: throw IOException("Geçersiz dosya adı: $fileName")
+        val dir = modsDir(instance)
+        val dest = File(dir, name)
+        if (!dest.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
+            throw IOException("Geçersiz dosya yolu")
+        }
+        var lastPercent = 0
+        NetFiles.download(url, dest) { downloaded, total ->
+            if (total > 0L) {
+                val percent = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
+                if (percent / 10 != lastPercent / 10) {
+                    lastPercent = percent
+                    onProgress("$label indiriliyor %$percent")
+                }
+            }
+        }
+        return name
     }
 
     private fun pickPrimaryFile(version: ModrinthVersion): ModrinthVersionFile? {
@@ -193,7 +227,7 @@ class ModsManager(
      * Strips any path components / control characters and guarantees a `.jar`
      * suffix. Returns null when nothing usable remains.
      */
-    private fun sanitizeJarName(rawName: String): String? {
+    private fun sanitizeFileName(rawName: String): String? {
         val base = rawName
             .substringAfterLast('/')
             .substringAfterLast('\\')

@@ -69,11 +69,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.discocock.launcher.bridge.ZLBridge
 import com.discocock.launcher.bridge.ZLNativeInvoker
+import com.discocock.launcher.data.Account
+import com.discocock.launcher.data.InstancesRepository
 import com.discocock.launcher.engine.GameRenderers
 import com.discocock.launcher.input.GameInput
 import com.discocock.launcher.input.HardwareInput
 import com.discocock.launcher.ui.theme.DiscoAccent
 import com.discocock.launcher.ui.theme.DiscoTheme
+import com.discocock.launcher.util.Loc
+import com.discocock.launcher.util.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -85,7 +89,7 @@ import kotlin.math.roundToInt
 
 /** Compose-observable state of the running game session (read by the HUD). */
 class GameUiState {
-    var status by mutableStateOf("Hazırlanıyor…")
+    var status by mutableStateOf(Loc.t("Hazırlanıyor…", "Preparing…"))
     var started = false
     var firstFrame by mutableStateOf(false)
     var ended by mutableStateOf(false)
@@ -122,7 +126,7 @@ class GameActivity : ComponentActivity() {
         ZLNativeInvoker.exitListener = { code, signal ->
             Log.i("DiscoEngine", "jvmExit code=$code signal=$signal")
             runOnUiThread {
-                ui.status = "Oyun kapandı (kod $code)"
+                ui.status = Loc.t("Oyun kapandı (kod $code)", "Game closed (code $code)")
                 ui.ended = true
             }
         }
@@ -191,35 +195,47 @@ class GameActivity : ComponentActivity() {
                     container.instances.instances.value
                 }
                 val instance = instances.firstOrNull { it.id == instanceId } ?: run {
-                    ui.status = "Instance bulunamadı"
+                    ui.status = Loc.t("Instance bulunamadı", "Instance not found")
                     ui.ended = true
                     return@launch
                 }
                 val account = container.accounts.activeAccount()
                     ?: run { container.accounts.load(); container.accounts.activeAccount() }
                     ?: run {
-                        ui.status = "Hesap yok — önce bir hesap ekle"
+                        ui.status = Loc.t("Hesap yok — önce bir hesap ekle", "No account — add an account first")
                         ui.ended = true
                         return@launch
                     }
                 // Legacy installs (before per-version library lists existed): rebuild the metadata
                 // marker from the version JSON; the files are already on disk so this is a quick pass.
-                val profileId = if (instance.loader == "fabric" && instance.loaderVersion.isNotBlank()) {
-                    container.fabric.profileId(instance.loaderVersion, instance.versionId)
+                // Loader profile id (Fabric: meta profile; Forge/NeoForge: installer-generated profile).
+                val profileId = if (instance.loaderVersion.isNotBlank()) {
+                    when (instance.loader) {
+                        InstancesRepository.LOADER_FABRIC ->
+                            container.fabric.profileId(instance.loaderVersion, instance.versionId)
+                        InstancesRepository.LOADER_FORGE, InstancesRepository.LOADER_NEOFORGE ->
+                            container.forgeInstaller.profileId(instance.loader, instance.versionId, instance.loaderVersion)
+                        else -> null
+                    }
                 } else null
                 val baseInfo = container.installer.installedInfo(instance.versionId)
                 if (baseInfo != null && baseInfo.libraries.isEmpty()) {
-                    ui.status = "Sürüm bilgisi güncelleniyor…"
+                    ui.status = Loc.t("Sürüm bilgisi güncelleniyor…", "Updating version metadata…")
                     container.installer.installVanilla(instance.versionId)
                 }
-                val fabricInfo = profileId?.let { container.installer.installedInfo(it) }
-                if (fabricInfo != null && fabricInfo.libraries.isEmpty()) {
-                    ui.status = "Fabric bilgisi güncelleniyor…"
+                val loaderInfo = profileId?.let { container.installer.installedInfo(it) }
+                if (loaderInfo != null && loaderInfo.libraries.isEmpty() &&
+                    instance.loader == InstancesRepository.LOADER_FABRIC
+                ) {
+                    ui.status = Loc.t("Fabric bilgisi güncelleniyor…", "Updating Fabric metadata…")
                     container.fabric.installFabric(instance.versionId, instance.loaderVersion)
                 }
                 val info = (profileId?.let { container.installer.installedInfo(it) }
                     ?: container.installer.installedInfo(instance.versionId)) ?: run {
-                    ui.status = "Kurulum tamamlanmamış — sürümü yeniden kur"
+                    ui.status = Loc.t(
+                        "Kurulum tamamlanmamış — sürümü yeniden kur",
+                        "Installation incomplete — reinstall the version",
+                    )
                     ui.ended = true
                     return@launch
                 }
@@ -230,9 +246,15 @@ class GameActivity : ComponentActivity() {
                 val extraArgs = container.settings.extraJvmArgs.first()
                     .split(Regex("\\s+"))
                     .filter { it.isNotBlank() }
+                // Offline accounts: route authlib's session calls to the local loopback skin server.
+                val skinArgs = if (account.type == Account.TYPE_OFFLINE) {
+                    runCatching { container.skinServer.start(account) }.getOrElse { emptyList() }
+                } else {
+                    emptyList()
+                }
                 val renderer = GameRenderers.fromKey(container.settings.renderer.first())
 
-                ui.status = "Oyun penceresi bağlanıyor…"
+                ui.status = Loc.t("Oyun penceresi bağlanıyor…", "Connecting game window…")
                 ZLBridge.setupBridgeWindow(surface)
 
                 val exitCode = withContext(Dispatchers.IO) {
@@ -244,21 +266,28 @@ class GameActivity : ComponentActivity() {
                             javaVersion = javaVersion,
                             screenWidth = width,
                             screenHeight = height,
-                            extraJvmArgs = extraArgs,
+                            extraJvmArgs = extraArgs + skinArgs,
                             log = { line -> ui.status = line.takeLast(140) },
                             renderer = renderer,
                         )
                     }.getOrElse { e ->
-                        ui.status = "Başlatma hatası: ${e.message ?: e.javaClass.simpleName}"
+                        ui.status = Loc.t(
+                            "Başlatma hatası: ${e.message ?: e.javaClass.simpleName}",
+                            "Launch error: ${e.message ?: e.javaClass.simpleName}",
+                        )
                         -1
                     }
                 }
+                runCatching { container.skinServer.stop() }
                 if (exitCode != -1) {
-                    ui.status = "Oyun çıktı (kod $exitCode)"
+                    ui.status = Loc.t("Oyun çıktı (kod $exitCode)", "Game exited (code $exitCode)")
                     ui.ended = true
                 }
             } catch (e: Exception) {
-                ui.status = "Hata: ${e.message ?: e.javaClass.simpleName}"
+                ui.status = Loc.t(
+                    "Hata: ${e.message ?: e.javaClass.simpleName}",
+                    "Error: ${e.message ?: e.javaClass.simpleName}",
+                )
                 ui.ended = true
             }
         }
@@ -483,9 +512,9 @@ private fun ControlsOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             HudPill("FPS ${ui.fps}")
-            HudPill(if (mouseMode) "Fare" else "Bakış", active = !mouseMode, onClick = onToggleMouse)
-            HudPill("Sohbet", onClick = onChat)
-            HudPill("Menü", active = true, onClick = onMenu)
+            HudPill(if (mouseMode) t("Fare", "Mouse") else t("Bakış", "Look"), active = !mouseMode, onClick = onToggleMouse)
+            HudPill(t("Sohbet", "Chat"), onClick = onChat)
+            HudPill(t("Menü", "Menu"), active = true, onClick = onMenu)
         }
 
         // Joystick (bottom-left) → WASD
@@ -510,13 +539,13 @@ private fun ControlsOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                HoldButton("Eğil", Modifier.size(58.dp)) { down -> holder.key(GameInput.KEY_LEFT_SHIFT, down) }
+                HoldButton(t("Eğil", "Sneak"), Modifier.size(58.dp)) { down -> holder.key(GameInput.KEY_LEFT_SHIFT, down) }
                 HoldButton("Env", Modifier.size(58.dp)) { down -> holder.key(GameInput.KEY_E, down) }
-                HoldButton("Kaz", Modifier.size(64.dp), accent = true) { down -> holder.button(GameInput.MOUSE_LEFT, down) }
+                HoldButton(t("Kaz", "Mine"), Modifier.size(64.dp), accent = true) { down -> holder.button(GameInput.MOUSE_LEFT, down) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                HoldButton("Kullan", Modifier.size(58.dp)) { down -> holder.button(GameInput.MOUSE_RIGHT, down) }
-                HoldButton("Zıpla", Modifier.size(74.dp), accent = true) { down -> holder.key(GameInput.KEY_SPACE, down) }
+                HoldButton(t("Kullan", "Use"), Modifier.size(58.dp)) { down -> holder.button(GameInput.MOUSE_RIGHT, down) }
+                HoldButton(t("Zıpla", "Jump"), Modifier.size(74.dp), accent = true) { down -> holder.key(GameInput.KEY_SPACE, down) }
             }
         }
     }
@@ -647,29 +676,35 @@ private fun InGameMenu(
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Oyun Menüsü", color = Color(0xFFEEF1FA), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(t("Oyun Menüsü", "Game Menu"), color = Color(0xFFEEF1FA), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(4.dp))
             Text(
-                "FPS ${ui.fps} · imleç ${if (ui.grabbed) "oyun tarafından yakalandı" else "serbest"}",
+                t(
+                    "FPS ${ui.fps} · imleç ${if (ui.grabbed) "oyun tarafından yakalandı" else "serbest"}",
+                    "FPS ${ui.fps} · cursor ${if (ui.grabbed) "captured by game" else "free"}",
+                ),
                 color = Color(0xFF9AA3B8),
                 fontSize = 12.sp,
             )
             Spacer(Modifier.height(16.dp))
-            MenuButton("Devam Et", primary = true, onClick = onResume)
+            MenuButton(t("Devam Et", "Resume"), primary = true, onClick = onResume)
             Spacer(Modifier.height(8.dp))
             MenuButton(
-                if (controlsVisible) "Kontrolleri Gizle" else "Kontrolleri Göster",
+                if (controlsVisible) t("Kontrolleri Gizle", "Hide Controls") else t("Kontrolleri Göster", "Show Controls"),
                 onClick = onToggleControls,
             )
             Spacer(Modifier.height(8.dp))
             MenuButton(
-                "Dokunmatik: ${if (mouseMode) "Fare" else "Bakış"} (değiştir)",
+                t(
+                    "Dokunmatik: ${if (mouseMode) "Fare" else "Bakış"} (değiştir)",
+                    "Touch: ${if (mouseMode) "Mouse" else "Look"} (switch)",
+                ),
                 onClick = onToggleMouse,
             )
             Spacer(Modifier.height(8.dp))
-            MenuButton("Sohbet", onClick = onChat)
+            MenuButton(t("Sohbet", "Chat"), onClick = onChat)
             Spacer(Modifier.height(8.dp))
-            MenuButton("Oyundan Çık", danger = true, onClick = onExit)
+            MenuButton(t("Oyundan Çık", "Exit Game"), danger = true, onClick = onExit)
         }
     }
 }
@@ -696,12 +731,12 @@ private fun ChatDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Sohbet mesajı") },
+        title = { Text(t("Sohbet mesajı", "Chat message")) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
-                label = { Text("Mesaj") },
+                label = { Text(t("Mesaj", "Message")) },
                 singleLine = true,
             )
         },
@@ -709,8 +744,8 @@ private fun ChatDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
             Button(
                 enabled = text.isNotEmpty(),
                 onClick = { onSend(text) },
-            ) { Text("Gönder") }
+            ) { Text(t("Gönder", "Send")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("İptal", "Cancel")) } },
     )
 }

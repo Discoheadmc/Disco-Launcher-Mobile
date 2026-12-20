@@ -6,12 +6,16 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.game.GameInstaller
 import com.discocock.launcher.game.RuntimeManager
+import com.discocock.launcher.util.Loc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -37,7 +41,19 @@ class DownloadService : Service() {
         super.onCreate()
         createChannel()
         // Must call startForeground promptly after startForegroundService().
-        startForeground(NOTIFICATION_ID, buildNotification(0, ""))
+        // targetSdk 34: declare the FGS type explicitly on Android 10+ (Android 14
+        // requires the type to be declared in the manifest and a matching
+        // FOREGROUND_SERVICE_DATA_SYNC permission, both present).
+        ServiceCompat.startForeground(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(0, ""),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            },
+        )
 
         // Hold the CPU awake so downloads don't stall when the screen is off.
         wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
@@ -68,7 +84,10 @@ class DownloadService : Service() {
                             "${install.stage} — ${install.current}/${install.total}"
                         runtime is RuntimeManager.RuntimeProgress.Working ->
                             "JRE ${runtime.downloaded / (1024 * 1024)}/${runtime.total / (1024 * 1024)} MB — ${runtime.stage}"
-                        else -> "${active.size} indirme sürüyor"
+                        else -> Loc.t(
+                            "${active.size} indirme sürüyor",
+                            if (active.size == 1) "1 download in progress" else "${active.size} downloads in progress",
+                        )
                     }
                     notifyProgress(active.size, progressText)
                 }
@@ -99,7 +118,7 @@ class DownloadService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                "Arka plan indirmeleri",
+                Loc.t("Arka plan indirmeleri", "Background downloads"),
                 NotificationManager.IMPORTANCE_LOW,
             ),
         )
@@ -107,7 +126,14 @@ class DownloadService : Service() {
 
     private fun buildNotification(count: Int, progressText: String): Notification {
         val text = progressText.ifBlank {
-            if (count > 0) "$count indirme sürüyor" else "İndirmeler başladı"
+            if (count > 0) {
+                Loc.t(
+                    "$count indirme sürüyor",
+                    if (count == 1) "1 download in progress" else "$count downloads in progress",
+                )
+            } else {
+                Loc.t("İndirmeler başladı", "Downloads started")
+            }
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)

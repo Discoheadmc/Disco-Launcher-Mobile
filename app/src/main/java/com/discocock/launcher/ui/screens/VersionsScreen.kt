@@ -44,6 +44,7 @@ import com.discocock.launcher.net.ManifestVersion
 import com.discocock.launcher.ui.components.GlassChip
 import com.discocock.launcher.ui.components.GlassShapeSmall
 import com.discocock.launcher.ui.components.glass
+import com.discocock.launcher.util.t
 
 @Composable
 fun VersionsScreen() {
@@ -73,16 +74,19 @@ fun VersionsScreen() {
             .padding(top = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassChip("Kararlı", selected = filter == "release", onClick = { filter = "release" })
+            GlassChip(t("Kararlı", "Stable"), selected = filter == "release", onClick = { filter = "release" })
             GlassChip("Snapshot", selected = filter == "snapshot", onClick = { filter = "snapshot" })
-            GlassChip("Tümü", selected = filter == "all", onClick = { filter = "all" })
+            GlassChip(t("Tümü", "All"), selected = filter == "all", onClick = { filter = "all" })
             Spacer(Modifier.weight(1f))
             if (loading) {
                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(6.dp))
             }
             Text(
-                "${versions.size} sürüm · tek dokunuşla arka planda iner",
+                t(
+                    "${versions.size} sürüm · tek dokunuşla arka planda iner",
+                    "${versions.size} version${if (versions.size == 1) "" else "s"} · one tap downloads in background",
+                ),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -99,7 +103,10 @@ fun VersionsScreen() {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Sürüm — ${p.stage} — ${p.current}/${p.total}",
+                t(
+                    "Sürüm — ${p.stage} — ${p.current}/${p.total}",
+                    "Version — ${p.stage} — ${p.current}/${p.total}",
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -152,13 +159,13 @@ private fun VersionRow(version: ManifestVersion, downloading: Boolean, onClick: 
                 )
                 Spacer(Modifier.width(8.dp))
                 GlassChip(
-                    if (version.type == "snapshot") "Snapshot" else "Kararlı",
+                    if (version.type == "snapshot") "Snapshot" else t("Kararlı", "Stable"),
                     selected = version.type != "snapshot",
                 )
             }
             Spacer(Modifier.height(2.dp))
             Text(
-                "Yayın: ${version.releaseTime.take(10)}",
+                t("Yayın: ${version.releaseTime.take(10)}", "Released: ${version.releaseTime.take(10)}"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -167,7 +174,7 @@ private fun VersionRow(version: ManifestVersion, downloading: Boolean, onClick: 
             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(8.dp))
             Text(
-                "İniyor…",
+                t("İniyor…", "Downloading…"),
                 style = MaterialTheme.typography.labelMedium,
                 color = accent,
             )
@@ -180,7 +187,7 @@ private fun VersionRow(version: ManifestVersion, downloading: Boolean, onClick: 
                     .background(accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Download, contentDescription = "İndir", tint = accent, modifier = Modifier.size(19.dp))
+                Icon(Icons.Rounded.Download, contentDescription = t("İndir", "Download"), tint = accent, modifier = Modifier.size(19.dp))
             }
         }
     }

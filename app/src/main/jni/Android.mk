@@ -1,6 +1,10 @@
 LOCAL_PATH := $(call my-dir)
 HERE_PATH := $(LOCAL_PATH)
 
+# 16 KB page-size compliance (Android 15+ 16 KB kernels): every shared library we
+# link must have its ELF LOAD segments aligned to 16 KB instead of the default 4 KB.
+PAGE_ALIGNED_LDFLAGS := -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384
+
 # include $(HERE_PATH)/crash_dump/libbase/Android.mk
 # include $(HERE_PATH)/crash_dump/libbacktrace/Android.mk
 # include $(HERE_PATH)/crash_dump/debuggerd/Android.mk
@@ -17,6 +21,7 @@ LOCAL_LDLIBS := -ldl -llog -landroid
 LOCAL_MODULE := pojavexec
 LOCAL_SHARED_LIBRARIES := driver_helper
 LOCAL_CFLAGS += -rdynamic
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_C_INCLUDES := $(LOCAL_PATH)
 LOCAL_SRC_FILES := \
     bigcoreaffinity.c \
@@ -50,6 +55,7 @@ include $(CLEAR_VARS)
 LOCAL_LDLIBS := -ldl -llog
 LOCAL_MODULE := vulkan_check
 LOCAL_SHARED_LIBRARIES := driver_helper
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_SRC_FILES := vulkan_checker.c
 
 ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
@@ -61,6 +67,7 @@ include $(BUILD_SHARED_LIBRARY)
 include $(CLEAR_VARS)
 LOCAL_MODULE := exithook
 LOCAL_LDLIBS := -ldl -llog
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_SHARED_LIBRARIES := bytehook pojavexec
 LOCAL_SRC_FILES := exit_hook.c \
     sdl_hook.c \
@@ -71,6 +78,7 @@ include $(BUILD_SHARED_LIBRARY)
 include $(CLEAR_VARS)
 LOCAL_LDLIBS := -ldl -llog -landroid
 LOCAL_MODULE := driver_helper
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_SRC_FILES := \
     driver_helper/driver_helper.c \
     driver_helper/nsbypass.c
@@ -88,12 +96,13 @@ LOCAL_MODULE := linkerhook
 LOCAL_SRC_FILES := \
     linkerhook/linkerhook.cpp \
     linkerhook/linkerns.c
-LOCAL_LDFLAGS := -z global
+LOCAL_LDFLAGS := -z global $(PAGE_ALIGNED_LDFLAGS)
 include $(BUILD_SHARED_LIBRARY)
 
 
 include $(CLEAR_VARS)
 LOCAL_MODULE := pojavexec_awt
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_SRC_FILES := \
     awt_bridge.c
 include $(BUILD_SHARED_LIBRARY)
@@ -101,6 +110,7 @@ include $(BUILD_SHARED_LIBRARY)
 
 include $(CLEAR_VARS)
 LOCAL_MODULE := awt_headless
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 include $(BUILD_SHARED_LIBRARY)
 
 
@@ -109,6 +119,7 @@ include $(CLEAR_VARS)
 LOCAL_MODULE := awt_xawt
 LOCAL_EXPORT_C_INCLUDES := $(LOCAL_PATH)
 LOCAL_SHARED_LIBRARIES := awt_headless
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_SRC_FILES := xawt_fake.c
 include $(BUILD_SHARED_LIBRARY)
 
@@ -127,6 +138,7 @@ $(info $(shell (rm $(HERE_PATH)/../jniLibs/*/libawt_headless.so)))
 LOCAL_PATH := $(HERE_PATH)
 include $(CLEAR_VARS)
 LOCAL_MODULE := jsound
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_CFLAGS += \
     -DX_PLATFORM=X_LINUX \
     -D_LITTLE_ENDIAN \
@@ -157,18 +169,21 @@ LOCAL_PATH := $(HERE_PATH)/flite
 
 include $(CLEAR_VARS)
 LOCAL_MODULE := flite
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_SRC_FILES := flite_bridge.c
 LOCAL_LDLIBS := -llog
 include $(BUILD_SHARED_LIBRARY)
 
 include $(CLEAR_VARS)
 LOCAL_MODULE := fliteWrapper
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_SRC_FILES := flite_wrapper.c
 LOCAL_SHARED_LIBRARIES := flite
 include $(BUILD_SHARED_LIBRARY)
 
 include $(CLEAR_VARS)
 LOCAL_MODULE := flite_cmu_us_kal16
+LOCAL_LDFLAGS += $(PAGE_ALIGNED_LDFLAGS)
 LOCAL_SRC_FILES := flite_cmu_us_kal16.c
 include $(BUILD_SHARED_LIBRARY)
 

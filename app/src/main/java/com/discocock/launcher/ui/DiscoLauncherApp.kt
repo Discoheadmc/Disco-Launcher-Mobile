@@ -73,6 +73,10 @@ import com.discocock.launcher.ui.screens.VersionsScreen
 import com.discocock.launcher.ui.theme.DiscoOnSurfaceMuted
 import com.discocock.launcher.ui.theme.DiscoViolet
 import com.discocock.launcher.ui.theme.LocalLaunchButtonColor
+import com.discocock.launcher.util.AppLanguage
+import com.discocock.launcher.util.Loc
+import com.discocock.launcher.util.setLanguage
+import com.discocock.launcher.util.t
 import kotlinx.coroutines.delay
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -80,26 +84,35 @@ import java.time.format.DateTimeFormatter
 /** True on wide layouts (landscape phones / tablets): sidebar shell instead of bottom bar. */
 val LocalWideLayout = compositionLocalOf { true }
 
-private data class NavItem(val route: String, val label: String, val icon: ImageVector)
+private data class NavItem(
+    val route: String,
+    val labelTr: String,
+    val labelEn: String,
+    val icon: ImageVector,
+) {
+    @Composable
+    fun label(): String = t(labelTr, labelEn)
+}
 
 private val NavItems = listOf(
-    NavItem("home", "Ana Sayfa", Icons.Rounded.Home),
-    NavItem("versions", "Sürümler", Icons.Rounded.Inventory2),
-    NavItem("store", "İndir", Icons.Rounded.CloudDownload),
-    NavItem("accounts", "Hesaplar", Icons.Rounded.Person),
-    NavItem("runtime", "Runtime", Icons.Rounded.Memory),
-    NavItem("settings", "Ayarlar", Icons.Rounded.Settings),
+    NavItem("home", "Ana Sayfa", "Home", Icons.Rounded.Home),
+    NavItem("versions", "Sürümler", "Versions", Icons.Rounded.Inventory2),
+    NavItem("store", "İndir", "Store", Icons.Rounded.CloudDownload),
+    NavItem("accounts", "Hesaplar", "Accounts", Icons.Rounded.Person),
+    NavItem("runtime", "Runtime", "Runtime", Icons.Rounded.Memory),
+    NavItem("settings", "Ayarlar", "Settings", Icons.Rounded.Settings),
 )
 
 private data class PageMeta(val title: String, val subtitle: String)
 
+@Composable
 private fun pageMeta(route: String?): PageMeta = when (route) {
-    "versions" -> PageMeta("Sürümler", "Minecraft sürümleri")
-    "store" -> PageMeta("İndir", "Modrinth mod paketleri")
-    "accounts" -> PageMeta("Hesaplar", "Microsoft & çevrimdışı")
-    "runtime" -> PageMeta("Runtime", "Java yönetimi")
-    "settings" -> PageMeta("Ayarlar", "Launcher & görünüm")
-    else -> PageMeta("Ana Sayfa", "Genel bakış")
+    "versions" -> PageMeta(t("Sürümler", "Versions"), t("Minecraft sürümleri", "Minecraft versions"))
+    "store" -> PageMeta(t("İndir", "Store"), t("Modrinth mod paketleri", "Modrinth modpacks"))
+    "accounts" -> PageMeta(t("Hesaplar", "Accounts"), t("Microsoft & çevrimdışı", "Microsoft & offline"))
+    "runtime" -> PageMeta(t("Runtime", "Runtime"), t("Java yönetimi", "Java management"))
+    "settings" -> PageMeta(t("Ayarlar", "Settings"), t("Launcher & görünüm", "Launcher & appearance"))
+    else -> PageMeta(t("Ana Sayfa", "Home"), t("Genel bakış", "Overview"))
 }
 
 @Composable
@@ -277,13 +290,13 @@ private fun SidebarItem(item: NavItem, selected: Boolean, onClick: () -> Unit) {
     ) {
         Icon(
             item.icon,
-            contentDescription = item.label,
+            contentDescription = item.label(),
             tint = if (selected) accent else DiscoOnSurfaceMuted,
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(12.dp))
         Text(
-            item.label,
+            item.label(),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             color = if (selected) Color.White else DiscoOnSurfaceMuted,
@@ -321,13 +334,13 @@ private fun BottomBar(currentRoute: String, onNavigate: (String) -> Unit) {
             ) {
                 Icon(
                     item.icon,
-                    contentDescription = item.label,
+                    contentDescription = item.label(),
                     tint = if (selected) accent else DiscoOnSurfaceMuted,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    item.label,
+                    item.label(),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (selected) Color.White else DiscoOnSurfaceMuted,
                     maxLines = 1,
@@ -375,12 +388,25 @@ private fun TopBar(
         Spacer(Modifier.weight(1f))
         if (activeDownloads > 0) {
             GlassChip(
-                text = "$activeDownloads indirme sürüyor",
+                text = t(
+                    "$activeDownloads indirme sürüyor",
+                    if (activeDownloads == 1) "1 download in progress" else "$activeDownloads downloads in progress",
+                ),
                 selected = true,
                 onClick = onDownloadsClick,
                 modifier = Modifier.padding(end = 8.dp),
             )
         }
+        // Language toggle (TR <-> EN). Recomposes the whole UI instantly; the choice is persisted.
+        val context = LocalContext.current
+        val english = Loc.current() == AppLanguage.ENGLISH
+        GlassChip(
+            text = if (english) "TR" else "EN",
+            onClick = {
+                setLanguage(context, if (english) AppLanguage.TURKISH else AppLanguage.ENGLISH)
+            },
+            modifier = Modifier.padding(end = 8.dp),
+        )
         // Account pill
         Row(
             Modifier
@@ -392,7 +418,7 @@ private fun TopBar(
             AccountAvatar(account, size = 26.dp)
             Spacer(Modifier.width(8.dp))
             Text(
-                account?.username ?: "Hesap Ekle",
+                account?.username ?: t("Hesap Ekle", "Add Account"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,

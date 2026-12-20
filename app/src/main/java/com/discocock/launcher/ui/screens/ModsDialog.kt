@@ -45,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,6 +66,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.data.Instance
 import com.discocock.launcher.game.ModEntry
+import com.discocock.launcher.net.CurseForgeMod
 import com.discocock.launcher.net.ModrinthProject
 import com.discocock.launcher.ui.components.GlassButton
 import com.discocock.launcher.ui.components.GlassCard
@@ -72,6 +74,8 @@ import com.discocock.launcher.ui.components.GlassChip
 import com.discocock.launcher.ui.components.GlassShapeSmall
 import com.discocock.launcher.ui.components.GradientButton
 import com.discocock.launcher.ui.theme.DiscoOnSurfaceMuted
+import com.discocock.launcher.util.Loc
+import com.discocock.launcher.util.t
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -106,6 +110,10 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
     var searching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var hasSearched by remember { mutableStateOf(false) }
+    // "modrinth" or "curseforge"
+    var source by remember { mutableStateOf("modrinth") }
+    var cfResults by remember { mutableStateOf<List<CurseForgeMod>>(emptyList()) }
+    val curseForgeKey by container.settings.curseForgeApiKey.collectAsState(initial = "")
 
     LaunchedEffect(refreshTick) {
         val pair = try {
@@ -115,7 +123,7 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            error = e.message ?: "Modlar okunamadı"
+            error = e.message ?: Loc.t("Modlar okunamadı", "Could not read mods")
             emptyList<ModEntry>() to false
         }
         mods = pair.first
@@ -132,21 +140,21 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
         scope.launch {
             busy = true
             error = null
-            status = "Fabric API indiriliyor…"
+            status = Loc.t("Fabric API indiriliyor…", "Downloading Fabric API…")
             try {
                 val result = modsManager.installFabricApi(instance, onProgress = { msg ->
                     mainHandler.post { status = msg }
                 })
                 result.onSuccess {
-                    status = "Fabric API kuruldu: $it"
+                    status = Loc.t("Fabric API kuruldu: $it", "Fabric API installed: $it")
                     refresh()
                 }.onFailure {
-                    error = it.message ?: "Fabric API kurulamadı"
+                    error = it.message ?: Loc.t("Fabric API kurulamadı", "Could not install Fabric API")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Fabric API kurulamadı"
+                error = e.message ?: Loc.t("Fabric API kurulamadı", "Could not install Fabric API")
             } finally {
                 busy = false
             }
@@ -158,21 +166,56 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
         scope.launch {
             busy = true
             error = null
-            status = "${project.title} kuruluyor…"
+            status = Loc.t("${project.title} kuruluyor…", "Installing ${project.title}…")
             try {
                 val result = modsManager.installMod(instance, project.id, onProgress = { msg ->
                     mainHandler.post { status = msg }
                 })
                 result.onSuccess {
-                    status = "Kuruldu: $it"
+                    status = Loc.t("Kuruldu: $it", "Installed: $it")
                     refresh()
                 }.onFailure {
-                    error = it.message ?: "Mod kurulamadı"
+                    error = it.message ?: Loc.t("Mod kurulamadı", "Could not install mod")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Mod kurulamadı"
+                error = e.message ?: Loc.t("Mod kurulamadı", "Could not install mod")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun installFromCurseForge(mod: CurseForgeMod) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            error = null
+            status = Loc.t("${mod.name} kuruluyor…", "Installing ${mod.name}…")
+            try {
+                val file = container.curseforge.latestFile(mod.id, instance.versionId, instance.loader)
+                if (file == null) {
+                    error = Loc.t("Bu sürüm için uyumlu dosya bulunamadı", "No compatible file found for this version")
+                } else {
+                    status = Loc.t("${mod.name} indiriliyor…", "Downloading ${mod.name}…")
+                    val result = container.mods.installFromUrl(
+                        instance = instance,
+                        url = file.downloadUrl,
+                        fileName = file.fileName,
+                        onProgress = { msg -> mainHandler.post { status = msg } },
+                    )
+                    result.onSuccess {
+                        status = Loc.t("Kuruldu: $it", "Installed: $it")
+                        refresh()
+                    }.onFailure {
+                        error = it.message ?: Loc.t("Mod kurulamadı", "Could not install mod")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: Loc.t("Mod kurulamadı", "Could not install mod")
             } finally {
                 busy = false
             }
@@ -186,11 +229,15 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
             error = null
             try {
                 val updated = withContext(Dispatchers.IO) { modsManager.setEnabled(entry, enabled) }
-                status = if (enabled) "Etkinleştirildi: ${updated.displayName}" else "Devre dışı: ${updated.displayName}"
+                status = if (enabled) {
+                    Loc.t("Etkinleştirildi: ${updated.displayName}", "Enabled: ${updated.displayName}")
+                } else {
+                    Loc.t("Devre dışı: ${updated.displayName}", "Disabled: ${updated.displayName}")
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Mod güncellenemedi"
+                error = e.message ?: Loc.t("Mod güncellenemedi", "Could not update mod")
             } finally {
                 busy = false
                 refresh()
@@ -205,11 +252,11 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
             error = null
             try {
                 withContext(Dispatchers.IO) { modsManager.delete(entry) }
-                status = "Silindi: ${entry.displayName}"
+                status = Loc.t("Silindi: ${entry.displayName}", "Deleted: ${entry.displayName}")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Mod silinemedi"
+                error = e.message ?: Loc.t("Mod silinemedi", "Could not delete mod")
             } finally {
                 busy = false
                 refresh()
@@ -219,16 +266,26 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
 
     fun runSearch() {
         if (searching) return
+        val activeSource = source
+        if (activeSource == "curseforge" && curseForgeKey.isBlank()) return
         scope.launch {
             searching = true
             searchError = null
             try {
-                searchResults = container.modrinth.searchMods(searchQuery.trim(), instance.versionId)
+                if (activeSource == "curseforge") {
+                    cfResults = container.curseforge.searchMods(
+                        searchQuery.trim(),
+                        instance.versionId,
+                        instance.loader,
+                    )
+                } else {
+                    searchResults = container.modrinth.searchMods(searchQuery.trim(), instance.versionId)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                searchResults = emptyList()
-                searchError = e.message ?: "Arama başarısız"
+                if (activeSource == "curseforge") cfResults = emptyList() else searchResults = emptyList()
+                searchError = e.message ?: Loc.t("Arama başarısız", "Search failed")
             } finally {
                 hasSearched = true
                 searching = false
@@ -241,26 +298,26 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
             scope.launch {
                 busy = true
                 error = null
-                status = "Cihazdan ekleniyor…"
+                status = Loc.t("Cihazdan ekleniyor…", "Adding from device…")
                 try {
                     val displayName = withContext(Dispatchers.IO) { queryDisplayName(context, uri) }
                         ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty().ifBlank { "mod.jar" }
                     val input = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri) }
                     if (input == null) {
-                        error = "Dosya açılamadı"
+                        error = Loc.t("Dosya açılamadı", "Could not open file")
                     } else {
                         val result = modsManager.addLocalMod(instance, input, displayName)
                         result.onSuccess {
-                            status = "Eklendi: $it"
+                            status = Loc.t("Eklendi: $it", "Added: $it")
                             refresh()
                         }.onFailure {
-                            error = it.message ?: "Mod eklenemedi"
+                            error = it.message ?: Loc.t("Mod eklenemedi", "Could not add mod")
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    error = e.message ?: "Mod eklenemedi"
+                    error = e.message ?: Loc.t("Mod eklenemedi", "Could not add mod")
                 } finally {
                     busy = false
                 }
@@ -287,7 +344,7 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Modlar — ${instance.name}",
+                            t("Modlar — ${instance.name}", "Mods — ${instance.name}"),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -302,7 +359,7 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                         )
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Kapat")
+                        Icon(Icons.Rounded.Close, contentDescription = t("Kapat", "Close"))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -316,10 +373,10 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (apiInstalled) {
-                        GlassChip("Fabric API kurulu", selected = true)
+                        GlassChip(t("Fabric API kurulu", "Fabric API installed"), selected = true)
                     } else {
                         GradientButton(
-                            text = "Fabric API indir",
+                            text = t("Fabric API indir", "Download Fabric API"),
                             icon = Icons.Rounded.Download,
                             onClick = { installApi() },
                             enabled = !apiInstalled && !busy,
@@ -327,14 +384,14 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                         )
                     }
                     GlassButton(
-                        text = "Cihazdan ekle",
+                        text = t("Cihazdan ekle", "Add from device"),
                         icon = Icons.Rounded.Add,
                         onClick = { filePicker.launch(arrayOf("*/*")) },
                         enabled = !busy,
                         height = 40.dp,
                     )
                     GlassButton(
-                        text = "Yenile",
+                        text = t("Yenile", "Refresh"),
                         icon = Icons.Rounded.Refresh,
                         onClick = { refresh() },
                         enabled = !busy,
@@ -351,7 +408,7 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                             Spacer(Modifier.width(8.dp))
                         }
                         Text(
-                            status.ifBlank { "İşleniyor…" },
+                            status.ifBlank { t("İşleniyor…", "Working…") },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (busy) accent else DiscoOnSurfaceMuted,
                             maxLines = 2,
@@ -379,30 +436,82 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                     Modifier.fillMaxWidth().weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    // Left pane: Modrinth search
+                    // Left pane: mod search (Modrinth or CurseForge)
                     Column(Modifier.weight(1f)) {
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            GlassChip(
+                                text = "Modrinth",
+                                selected = source == "modrinth",
+                                onClick = {
+                                    if (source != "modrinth") {
+                                        source = "modrinth"
+                                        searchError = null
+                                        searchResults = emptyList()
+                                        cfResults = emptyList()
+                                        hasSearched = false
+                                    }
+                                },
+                            )
+                            GlassChip(
+                                text = "CurseForge",
+                                selected = source == "curseforge",
+                                onClick = {
+                                    if (source != "curseforge") {
+                                        source = "curseforge"
+                                        searchError = null
+                                        searchResults = emptyList()
+                                        cfResults = emptyList()
+                                        hasSearched = false
+                                    }
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val cfKeyMissing = source == "curseforge" && curseForgeKey.isBlank()
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text("Modrinth'te mod ara") },
+                                placeholder = {
+                                    Text(
+                                        if (source == "curseforge") t("CurseForge'ta mod ara", "Search mods on CurseForge")
+                                        else t("Modrinth'te mod ara", "Search mods on Modrinth"),
+                                    )
+                                },
                                 singleLine = true,
                                 shape = GlassShapeSmall,
                                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { if (!searching && !busy) runSearch() }),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = { if (!searching && !busy && !cfKeyMissing) runSearch() },
+                                ),
                                 modifier = Modifier.weight(1f),
                             )
                             GradientButton(
-                                text = "Ara",
+                                text = t("Ara", "Search"),
                                 icon = Icons.Rounded.Search,
                                 onClick = { runSearch() },
-                                enabled = !searching && !busy,
+                                enabled = !searching && !busy && !cfKeyMissing,
                                 height = 44.dp,
+                            )
+                        }
+                        if (source == "curseforge" && curseForgeKey.isBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                t(
+                                    "CurseForge API anahtarı gerekli — Ayarlar'dan gir.",
+                                    "CurseForge API key required — enter it in Settings.",
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Spacer(Modifier.height(6.dp))
@@ -413,24 +522,48 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                                     strokeWidth = 2.dp,
                                 )
                                 searchError != null -> Text(
-                                    "Arama başarısız: $searchError",
+                                    t("Arama başarısız: $searchError", "Search failed: $searchError"),
                                     color = MaterialTheme.colorScheme.error,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.align(Alignment.Center),
                                 )
-                                searchResults.isEmpty() -> Text(
-                                    if (hasSearched) "Sonuç bulunamadı." else "Bir mod adı yazıp Ara'ya bas.",
+                                source == "curseforge" && curseForgeKey.isBlank() -> Text(
+                                    t(
+                                        "CurseForge API anahtarı gerekli — Ayarlar'dan gir.",
+                                        "CurseForge API key required — enter it in Settings.",
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DiscoOnSurfaceMuted,
+                                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 12.dp),
+                                )
+                                (if (source == "curseforge") cfResults.isEmpty() else searchResults.isEmpty()) -> Text(
+                                    if (hasSearched) t("Sonuç bulunamadı.", "No results.")
+                                    else t("Bir mod adı yazıp Ara'ya bas.", "Type a mod name and press Search."),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DiscoOnSurfaceMuted,
                                     modifier = Modifier.align(Alignment.Center),
                                 )
+                                source == "curseforge" -> LazyColumn(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    items(cfResults, key = { "cf-${it.id}" }) { mod ->
+                                        SearchResultRow(
+                                            title = mod.name,
+                                            description = mod.summary,
+                                            enabled = !busy,
+                                            onInstall = { installFromCurseForge(mod) },
+                                        )
+                                    }
+                                }
                                 else -> LazyColumn(
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
-                                    items(searchResults, key = { it.id }) { project ->
+                                    items(searchResults, key = { "mr-${it.id}" }) { project ->
                                         SearchResultRow(
-                                            project = project,
+                                            title = project.title,
+                                            description = project.description,
                                             enabled = !busy,
                                             onInstall = { installFromModrinth(project) },
                                         )
@@ -443,7 +576,7 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                     // Right pane: installed mods
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Kurulu modlar (${mods.size})",
+                            t("Kurulu modlar (${mods.size})", "Installed mods (${mods.size})"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                         )
@@ -455,7 +588,10 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
                                     strokeWidth = 2.dp,
                                 )
                                 mods.isEmpty() -> Text(
-                                    "Henüz mod yok. Fabric API ile başla ya da Modrinth'ten ekle.",
+                                    t(
+                                        "Henüz mod yok. Fabric API ile başla ya da Modrinth'ten ekle.",
+                                        "No mods yet. Start with Fabric API or add from Modrinth.",
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = DiscoOnSurfaceMuted,
                                     modifier = Modifier.align(Alignment.Center).padding(horizontal = 16.dp),
@@ -484,7 +620,8 @@ fun ModsDialog(instance: Instance, onDismiss: () -> Unit) {
 
 @Composable
 private fun SearchResultRow(
-    project: ModrinthProject,
+    title: String,
+    description: String,
     enabled: Boolean,
     onInstall: () -> Unit,
 ) {
@@ -499,14 +636,14 @@ private fun SearchResultRow(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    project.title,
+                    title,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    project.description,
+                    description,
                     style = MaterialTheme.typography.labelSmall,
                     color = DiscoOnSurfaceMuted,
                     maxLines = 1,
@@ -514,7 +651,7 @@ private fun SearchResultRow(
                 )
             }
             GlassButton(
-                text = "Kur",
+                text = t("Kur", "Install"),
                 onClick = onInstall,
                 enabled = enabled,
                 height = 34.dp,
@@ -546,7 +683,7 @@ private fun ModRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "${entry.sizeBytes / 1024} KB" + if (entry.enabled) "" else " · devre dışı",
+                    "${entry.sizeBytes / 1024} KB" + if (entry.enabled) "" else t(" · devre dışı", " · disabled"),
                     style = MaterialTheme.typography.labelSmall,
                     color = DiscoOnSurfaceMuted,
                     maxLines = 1,
@@ -560,7 +697,7 @@ private fun ModRow(
             IconButton(onClick = onDelete, enabled = enabled) {
                 Icon(
                     Icons.Rounded.Delete,
-                    contentDescription = "Sil",
+                    contentDescription = t("Sil", "Delete"),
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.size(20.dp),
                 )

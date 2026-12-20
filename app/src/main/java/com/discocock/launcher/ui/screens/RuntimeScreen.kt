@@ -48,6 +48,7 @@ import com.discocock.launcher.ui.components.GlassChip
 import com.discocock.launcher.ui.components.GlassShapeSmall
 import com.discocock.launcher.ui.components.GradientButton
 import com.discocock.launcher.ui.components.SectionTitle
+import com.discocock.launcher.util.t
 import kotlinx.coroutines.launch
 
 @Composable
@@ -76,15 +77,19 @@ fun RuntimeScreen() {
                 Column(Modifier.weight(1f)) {
                     Text("Java Runtime", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Oyunu başlatmak için bir JRE gerekir. Katalogdaki paketler PojavLauncherTeam'in " +
-                            "Android openjdk derlemeleridir; instance oluşturunca cihazına uygun olan otomatik iner.",
+                        t(
+                            "Oyunu başlatmak için bir JRE gerekir. Katalogdaki paketler PojavLauncherTeam'in " +
+                                "Android openjdk derlemeleridir; instance oluşturunca cihazına uygun olan otomatik iner.",
+                            "Launching the game requires a JRE. The catalog packages are PojavLauncherTeam's " +
+                                "Android OpenJDK builds; when you create an instance, the right one for your device downloads automatically.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Spacer(Modifier.width(12.dp))
                 GlassButton(
-                    text = "Özel URL",
+                    text = t("Özel URL", "Custom URL"),
                     icon = Icons.Rounded.Add,
                     onClick = { showCustomDialog = true },
                     height = 42.dp,
@@ -105,7 +110,10 @@ fun RuntimeScreen() {
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Runtime — ${rp.stage} — ${rp.downloaded / (1024 * 1024)}/${rp.total / (1024 * 1024)} MB",
+                        t(
+                            "Runtime — ${rp.stage} — ${rp.downloaded / (1024 * 1024)}/${rp.total / (1024 * 1024)} MB",
+                            "Runtime — ${rp.stage} — ${rp.downloaded / (1024 * 1024)}/${rp.total / (1024 * 1024)} MB",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -114,7 +122,7 @@ fun RuntimeScreen() {
             is RuntimeManager.RuntimeProgress.Failed -> {
                 GlassCard(Modifier.fillMaxWidth(), shape = GlassShapeSmall, contentPadding = PaddingValues(16.dp)) {
                     Text(
-                        "Runtime hatası: ${rp.message}",
+                        t("Runtime hatası: ${rp.message}", "Runtime error: ${rp.message}"),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -123,12 +131,15 @@ fun RuntimeScreen() {
             else -> Unit
         }
 
-        SectionTitle("Kurulu runtime'lar")
+        SectionTitle(t("Kurulu runtime'lar", "Installed runtimes"))
         if (runtimes.isEmpty()) {
             GlassCard(Modifier.fillMaxWidth().height(92.dp), shape = GlassShapeSmall, contentPadding = PaddingValues(16.dp)) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
                     Text(
-                        "Henüz kurulu runtime yok — katalogdan kur ya da instance oluştur.",
+                        t(
+                            "Henüz kurulu runtime yok — katalogdan kur ya da instance oluştur.",
+                            "No runtimes installed yet — install one from the catalog or create an instance.",
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -150,16 +161,16 @@ fun RuntimeScreen() {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        GlassChip("Hazır", selected = true)
+                        GlassChip(t("Hazır", "Ready"), selected = true)
                         IconButton(onClick = { scope.launch { container.runtimes.remove(runtime.name) } }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
+                            Icon(Icons.Rounded.Delete, contentDescription = t("Sil", "Delete"), tint = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
             }
         }
 
-        SectionTitle("Hazır katalog")
+        SectionTitle(t("Hazır katalog", "Available catalog"))
         RUNTIME_CATALOG.forEach { entry ->
             val downloading = activeDownloads.any { it.id == "runtime:${entry.name}" || it.id == "runtime:auto" }
             val installed = runtimes.any { it.name == entry.name }
@@ -179,13 +190,13 @@ fun RuntimeScreen() {
                     }
                     when {
                         downloading -> GlassButton(
-                            text = "Durdur",
+                            text = t("Durdur", "Stop"),
                             onClick = { container.downloads.cancel("runtime:${entry.name}") },
                             height = 38.dp,
                         )
-                        installed -> GlassChip("Kurulu", selected = true)
+                        installed -> GlassChip(t("Kurulu", "Installed"), selected = true)
                         else -> GradientButton(
-                            text = "Kur",
+                            text = t("Kur", "Install"),
                             onClick = { container.downloads.installRuntime(entry) },
                             height = 38.dp,
                         )
@@ -213,32 +224,32 @@ private fun CustomRuntimeDialog(onDismiss: () -> Unit, onInstall: (RuntimeCatalo
     var javaBinary by remember { mutableStateOf("bin/java") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Özel JRE paketi") },
+        title = { Text(t("Özel JRE paketi", "Custom JRE package")) },
         text = {
             Column {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Ad") },
+                    label = { Text(t("Ad", "Name")) },
                     singleLine = true,
                 )
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("URL (.zip veya .tar.xz)") },
+                    label = { Text(t("URL (.zip veya .tar.xz)", "URL (.zip or .tar.xz)")) },
                     singleLine = true,
                 )
                 OutlinedTextField(
                     value = javaBinary,
                     onValueChange = { javaBinary = it },
-                    label = { Text("java yolu (paket içi)") },
+                    label = { Text(t("java yolu (paket içi)", "java path (inside archive)")) },
                     singleLine = true,
                 )
             }
         },
         confirmButton = {
             GradientButton(
-                text = "İndir",
+                text = t("İndir", "Download"),
                 enabled = name.isNotBlank() && url.isNotBlank(),
                 onClick = {
                     onInstall(
@@ -251,6 +262,6 @@ private fun CustomRuntimeDialog(onDismiss: () -> Unit, onInstall: (RuntimeCatalo
                 },
             )
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("İptal", "Cancel")) } },
     )
 }

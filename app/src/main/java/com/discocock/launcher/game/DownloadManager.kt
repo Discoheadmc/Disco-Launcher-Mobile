@@ -27,9 +27,10 @@ class DownloadManager(
     private val mrpackInstaller: MrpackInstaller,
     private val instances: InstancesRepository,
     private val fabric: FabricInstaller,
+    private val forge: ForgeInstaller,
 ) {
 
-    enum class Kind { VERSION, RUNTIME, MODPACK, FABRIC }
+    enum class Kind { VERSION, RUNTIME, MODPACK, FABRIC, FORGE, NEOFORGE }
 
     data class ActiveDownload(
         val id: String,
@@ -67,6 +68,40 @@ class DownloadManager(
             instances.update(
                 current.copy(loader = InstancesRepository.LOADER_FABRIC, loaderVersion = loader),
             )
+        }
+    }
+
+    /**
+     * Installs Forge for [instance] in the background: ensures the vanilla
+     * parent, runs the official Forge installer (profile + libraries under the
+     * shared versions/libraries dirs) and then records the loader on the instance.
+     */
+    fun installForge(instance: Instance) = installLoader(instance, InstancesRepository.LOADER_FORGE, "Forge")
+
+    /** Same as [installForge], using the official NeoForge installer. */
+    fun installNeoForge(instance: Instance) = installLoader(instance, InstancesRepository.LOADER_NEOFORGE, "NeoForge")
+
+    private fun installLoader(instance: Instance, loader: String, label: String) {
+        val id = "$loader:${instance.id}"
+        val kind = if (loader == InstancesRepository.LOADER_NEOFORGE) Kind.NEOFORGE else Kind.FORGE
+        start(id, ActiveDownload(id, "$label → ${instance.name}", kind)) {
+            try {
+                // Record the chosen loader up front so a failed install still shows the loader
+                // on the instance card and can be retried from the detail dialog ("Kur").
+                val before = instances.instances.value.firstOrNull { it.id == instance.id } ?: instance
+                if (before.loader != loader || before.loaderVersion.isNotBlank()) {
+                    instances.update(before.copy(loader = loader, loaderVersion = ""))
+                }
+                val vanilla = installer.installVanilla(instance.versionId, includeAssets = true)
+                if (vanilla.isFailure) return@start
+                val loaderVersion = forge.install(instance.versionId, loader).getOrNull() ?: return@start
+                val current = instances.instances.value.firstOrNull { it.id == instance.id } ?: instance
+                instances.update(
+                    current.copy(loader = loader, loaderVersion = loaderVersion),
+                )
+            } catch (e: Exception) {
+                android.util.Log.e("DownloadManager", "$label install error", e)
+            }
         }
     }
 

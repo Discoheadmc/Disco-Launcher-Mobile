@@ -20,10 +20,10 @@
 
 ---
 
-> ✅ **Durum (0.4.0):** Oyun **telefonda çalışıyor** — GPL-3.0 runtime (Zalith/Pojav JNI katmanı + LWJGL-Android + EGL
-> köprüsü + gömülü JRE 17/21) ile 1.20.4 (FPS ~55), 1.21.1 (Java 21) ve Fabric Loader kurulu 1.20.4 açılıyor.
-> Dokunmatik HUD, fiziksel klavye/gamepad, Fabric API + Modrinth mod yönetimi, instance dışa/içe aktarma hazır.
-> Kalanlar: Forge/NeoForge, CurseForge, skin/pelerin, 26.x (Java 25) — bkz. [ROADMAP](ROADMAP.md).
+> ✅ **Durum (0.5.0):** Oyun **telefonda çalışıyor** — GPL-3.0 runtime (Zalith/Pojav JNI katmanı + LWJGL-Android + EGL
+> köprüsü + gömülü JRE 17/21/25) ile 1.20.4 (FPS ~50), 1.21.1 (Java 21), Fabric, **Forge 1.20.4** ve NeoForge kurulumu;
+> mod yönetimi (Modrinth + CurseForge + Fabric API), kaplama/pelerin, dışa/içe aktarma, Türkçe/İngilizce arayüz.
+> Kalanlar: 26.x için SDL3 host katmanı, 16 KB sayfa hizalı prebuilt/JRE, görsel skin doğrulaması — bkz. [ROADMAP](ROADMAP.md).
 
 ## ✨ Özellikler
 
@@ -36,7 +36,9 @@
 | ⬇️ **Zorunlu kurulum** | Instance oluşturunca sürüm + cihazına uygun Java runtime **otomatik** iner |
 | 🌊 **Arka plan indirmeleri** | Ekran kapalıyken bile iner (ön plan servisi + wake lock + bildirim); her indirmeyi tek tuşla **durdur** |
 | 🎮 **Oyun içi** | Dokunmatik HUD (joystick, Zıpla/Eğil/Kaz/Kullan/Env, Fare↔Bakış, sohbet, FPS, menü) · fiziksel klavye + gamepad · renderer seçimi (GL4ES / Krypton / MobileGlues) |
-| 🧩 **Modlar & yükleyiciler** | Fabric Loader kurulumu (meta.fabricmc.net) · Fabric API tek tuşla · Modrinth mod arama/kurma · cihazdan `.jar` · aç/kapat/sil |
+| 🧩 **Modlar & yükleyiciler** | Fabric, **Forge, NeoForge** kurulumu (resmi installer headless) · Fabric API tek tuşla · Modrinth + **CurseForge** (kendi API anahtarın) mod arama/kurma · cihazdan `.jar` · aç/kapat/sil |
+| 🎨 **Kaplama & pelerin** | Çevrimdışı hesap için PNG skin/cape + Slim model; yerel loopback Yggdrasil sunucusuyla oyuna verilir |
+| 🌍 **Diller** | Türkçe + English (Sistem / Türkçe / English; Ayarlar → Dil, üst barda hızlı TR/EN) |
 | 📦 **Dışa/içe aktarma** | Instance'ı zip olarak yedekle (`disco-instance.json` + `saves`, `mods`, `config`…) ve başka cihaza taşı |
 | 🛒 **İndir (Mağaza)** | Modrinth mod paketleri — ikonlar, rozetler, popüler listesi, anahtar gerekmez |
 | ☕ **Runtime yöneticisi** | PojavLauncherTeam openjdk JRE'leri (`.tar.xz`/`.zip`), cihaz mimarisi otomatik algılanır, özel URL desteği |
@@ -77,7 +79,7 @@ cd Disco-Launcher-Mobile
 ./gradlew installDebug      # bağlı cihaza kur
 ```
 
-- `targetSdk` 28 (JRE binary'sinin `exec` edilebilmesi için; JNI runtime ile yükseltilecek)
+- `targetSdk` 34 (`android:allowNativeHeapPointerTagging="false"` JVM için zorunlu; `exec` gerektiren JRE yardımcıları jniLibs'e executable kopyalanır ve symlink'lenir)
 - Her push'ta CI debug APK üretir ve artifact olarak yayınlar
 
 <details>
@@ -104,8 +106,8 @@ app/src/main/jni/   # GPL-3.0 runtime native katmanı (Zalith Launcher 2 / Pojav
 | --- | --- | --- |
 | **0** | Tema, hesaplar, sürüm/instance/mağaza, arka plan indirmeler, JVM zinciri | ✅ Tamamlandı |
 | **A** | Disco Glass yeniden tasarım (yatay sidebar kabuğu, yeni ana ekran) | ✅ 0.2.0 |
-| **B** | Oyun runtime'ı: GPL-3.0 JNI + LWJGL-Android + EGL köprüsü, HUD, klavye/gamepad, JRE 17/21, Fabric | ✅ 0.3.x |
-| **C** | Masaüstü paritesi: mod yönetimi + Fabric API + Modrinth, dışa/içe aktarma · Forge/NeoForge, CurseForge, skin | 🚧 Devam ediyor |
+| **B** | Oyun runtime'ı: GPL-3.0 JNI + LWJGL-Android + EGL köprüsü, HUD, klavye/gamepad, JRE 17/21/25, Fabric/Forge/NeoForge, targetSdk 34 | ✅ 0.5.x |
+| **C** | Masaüstü paritesi: mod yönetimi (Modrinth/CurseForge), kaplama/pelerin, dışa/içe aktarma, i18n — kalan: 26.x SDL katmanı | ✅/🚧 |
 
 Ayrıntılar: [`ROADMAP.md`](ROADMAP.md)
 

@@ -22,8 +22,12 @@ data class Instance(
     val javaMemoryMb: Int = 2048,
     val serverAddress: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    /** Mod loader: "" (vanilla) or "fabric". */
+    /** Mod loader: "" (vanilla), "fabric", "forge" or "neoforge". */
     val loader: String = "",
+    /**
+     * Installed loader version, in the form the loader's [InstancesRepository.isInstalled]
+     * profile lookup expects (Fabric: loader version; Forge: e.g. `49.2.13`; NeoForge: e.g. `20.4.253`).
+     */
     val loaderVersion: String = "",
 )
 
@@ -102,19 +106,38 @@ class InstancesRepository(private val context: Context, private val paths: Launc
      * so a version cancelled halfway is never treated as installed.
      */
     fun isInstalled(instance: Instance): Boolean {
-        if (instance.loader == LOADER_FABRIC && instance.loaderVersion.isNotBlank()) {
-            // Must match FabricInstaller.profileId(loaderVersion, mcVersion).
-            val profileDir = File(
-                paths.versionsDir,
-                "fabric-loader-${instance.loaderVersion}-${instance.versionId}",
-            )
-            if (!File(profileDir, "disco-version.json").exists()) return false
+        if (instance.loaderVersion.isNotBlank()) {
+            loaderProfileId(instance)?.let { profileId ->
+                if (!File(File(paths.versionsDir, profileId), "disco-version.json").exists()) return false
+            }
         }
         val dir = File(paths.versionsDir, instance.versionId)
         return File(dir, "disco-version.json").exists() && File(dir, instance.versionId + ".jar").exists()
     }
 
+    /**
+     * Profile folder name for a loader instance, or null for vanilla/unknown loaders.
+     * Must match FabricInstaller.profileId and ForgeInstaller.profileId (kept as a
+     * small format rule here so the repository does not depend on the installers).
+     */
+    private fun loaderProfileId(instance: Instance): String? {
+        val version = instance.versionId
+        val loaderVersion = instance.loaderVersion
+        return when (instance.loader) {
+            LOADER_FABRIC -> "fabric-loader-$loaderVersion-$version"
+            LOADER_FORGE -> when {
+                loaderVersion.startsWith("$version-forge-") -> loaderVersion
+                loaderVersion.startsWith(version) && loaderVersion.contains("forge", ignoreCase = true) -> loaderVersion
+                else -> "$version-forge-$loaderVersion"
+            }
+            LOADER_NEOFORGE -> if (loaderVersion.startsWith("neoforge-")) loaderVersion else "neoforge-$loaderVersion"
+            else -> null
+        }
+    }
+
     companion object {
         const val LOADER_FABRIC = "fabric"
+        const val LOADER_FORGE = "forge"
+        const val LOADER_NEOFORGE = "neoforge"
     }
 }

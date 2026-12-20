@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +50,8 @@ import com.discocock.launcher.ui.components.GlassCard
 import com.discocock.launcher.ui.components.GlassChip
 import com.discocock.launcher.ui.components.GlassShapeSmall
 import com.discocock.launcher.ui.components.GradientButton
+import com.discocock.launcher.util.Loc
+import com.discocock.launcher.util.t
 import kotlinx.coroutines.launch
 
 @Composable
@@ -75,16 +78,19 @@ fun AccountsScreen() {
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             GradientButton(
-                text = "Çevrimdışı Hesap",
+                text = t("Çevrimdışı Hesap", "Offline Account"),
                 icon = Icons.Rounded.Add,
                 onClick = { error = null; showOfflineDialog = true },
             )
             GlassButton(
-                text = "Microsoft ile Giriş",
+                text = t("Microsoft ile Giriş", "Sign in with Microsoft"),
                 icon = Icons.Rounded.Person,
                 onClick = {
                     if (clientId.isBlank()) {
-                        error = "Microsoft girişi için Ayarlar'da bir client_id gir (ücretsiz Azure uygulaması)."
+                        error = Loc.t(
+                            "Microsoft girişi için Ayarlar'da bir client_id gir (ücretsiz Azure uygulaması).",
+                            "Enter a client_id in Settings for Microsoft sign-in (a free Azure app).",
+                        )
                     } else {
                         error = null
                         showMicrosoftDialog = true
@@ -93,7 +99,7 @@ fun AccountsScreen() {
             )
             Spacer(Modifier.weight(1f))
             Text(
-                "Bağlı: ${accounts.size}",
+                t("Bağlı: ${accounts.size}", "Linked: ${accounts.size}"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -107,10 +113,13 @@ fun AccountsScreen() {
             GlassCard(Modifier.fillMaxWidth().height(170.dp), contentPadding = PaddingValues(20.dp)) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Hesap yok", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(t("Hesap yok", "No account"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Çevrimdışı bir hesap ekle ya da Microsoft ile giriş yap.",
+                            t(
+                                "Çevrimdışı bir hesap ekle ya da Microsoft ile giriş yap.",
+                                "Add an offline account or sign in with Microsoft.",
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -153,6 +162,7 @@ fun AccountsScreen() {
 
 @Composable
 private fun AccountCard(account: Account, active: Boolean, onSelect: () -> Unit, onDelete: () -> Unit) {
+    var showSkinDialog by remember { mutableStateOf(false) }
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         shape = GlassShapeSmall,
@@ -169,19 +179,28 @@ private fun AccountCard(account: Account, active: Boolean, onSelect: () -> Unit,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    if (account.type == Account.TYPE_MICROSOFT) "Microsoft hesabı" else "Çevrimdışı hesap",
+                    if (account.type == Account.TYPE_MICROSOFT) t("Microsoft hesabı", "Microsoft account")
+                    else t("Çevrimdışı hesap", "Offline account"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (active) {
-                GlassChip("Aktif", selected = true)
+                GlassChip(t("Aktif", "Active"), selected = true)
                 Spacer(Modifier.width(6.dp))
             }
+            if (account.type == Account.TYPE_OFFLINE) {
+                IconButton(onClick = { showSkinDialog = true }) {
+                    Icon(Icons.Rounded.Palette, contentDescription = t("Kaplama ve pelerin", "Skin & cape"))
+                }
+            }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Rounded.Delete, contentDescription = t("Sil", "Delete"), tint = MaterialTheme.colorScheme.error)
             }
         }
+    }
+    if (showSkinDialog) {
+        SkinManagerDialog(account = account, onDismiss = { showSkinDialog = false })
     }
 }
 
@@ -190,19 +209,19 @@ private fun OfflineAccountDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit)
     var name by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Çevrimdışı hesap") },
+        title = { Text(t("Çevrimdışı hesap", "Offline account")) },
         text = {
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Kullanıcı adı") },
+                label = { Text(t("Kullanıcı adı", "Username")) },
                 singleLine = true,
             )
         },
         confirmButton = {
-            GradientButton(text = "Ekle", enabled = name.isNotBlank(), onClick = { onAdd(name) })
+            GradientButton(text = t("Ekle", "Add"), enabled = name.isNotBlank(), onClick = { onAdd(name) })
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("İptal", "Cancel")) } },
     )
 }
 
@@ -228,7 +247,7 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
             deviceCode = start.deviceCode
             polling = true
         } catch (e: Exception) {
-            error = e.message ?: "Device code alınamadı"
+            error = e.message ?: Loc.t("Device code alınamadı", "Could not get a device code")
         }
     }
 
@@ -242,7 +261,7 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
                     kotlinx.coroutines.delay(3000)
                 }
                 is DevicePollResult.Expired -> {
-                    error = "Kod süresi doldu — tekrar deneyin"
+                    error = Loc.t("Kod süresi doldu — tekrar deneyin", "Code expired — please try again")
                     polling = false
                 }
                 is DevicePollResult.Error -> {
@@ -261,7 +280,7 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
                         container.accounts.setActive(account.id)
                         done = true
                     } catch (e: Exception) {
-                        error = e.message ?: "Giriş tamamlanamadı"
+                        error = e.message ?: Loc.t("Giriş tamamlanamadı", "Could not complete sign-in")
                     }
                 }
             }
@@ -270,33 +289,36 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Microsoft ile giriş") },
+        title = { Text(t("Microsoft ile giriş", "Sign in with Microsoft")) },
         text = {
             Column {
                 if (done) {
-                    Text("Giriş başarılı! Hesap eklendi.", color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        t("Giriş başarılı! Hesap eklendi.", "Signed in successfully! Account added."),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 } else if (userCode != null) {
-                    Text("1. Telefondan veya bilgisayardan şu adresi aç:")
+                    Text(t("1. Telefondan veya bilgisayardan şu adresi aç:", "1. Open this address on your phone or computer:"))
                     Text(
                         verificationUrl ?: "https://www.microsoft.com/link",
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text("2. Bu kodu gir:")
+                    Text(t("2. Bu kodu gir:", "2. Enter this code:"))
                     Text(userCode ?: "", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(8.dp))
                     if (waiting) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("Onay bekleniyor…", style = MaterialTheme.typography.bodySmall)
+                            Text(t("Onay bekleniyor…", "Waiting for approval…"), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 } else if (error == null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         Spacer(Modifier.width(8.dp))
-                        Text("Bağlanıyor…")
+                        Text(t("Bağlanıyor…", "Connecting…"))
                     }
                 }
                 error?.let {
@@ -306,7 +328,7 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text(if (done) "Kapat" else "İptal") }
+            TextButton(onClick = onDismiss) { Text(if (done) t("Kapat", "Close") else t("İptal", "Cancel")) }
         },
     )
 }
