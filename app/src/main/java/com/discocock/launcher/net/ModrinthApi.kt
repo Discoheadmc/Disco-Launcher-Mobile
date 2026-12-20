@@ -58,6 +58,33 @@ class ModrinthApi {
             }
         }
 
+    suspend fun searchMods(
+        query: String,
+        gameVersion: String,
+        limit: Int = 20,
+    ): List<ModrinthProject> = withContext(Dispatchers.IO) {
+        val facets = URLEncoder.encode(
+            """[["project_type:mod"],["categories:fabric"],["versions:$gameVersion"]]""",
+            "UTF-8",
+        )
+        val q = URLEncoder.encode(query, "UTF-8")
+        val url = "https://api.modrinth.com/v2/search?query=$q&limit=$limit&facets=$facets"
+        val body = get(url)
+        val hits = json.parseToJsonElement(body).jsonObject["hits"]?.jsonArray ?: return@withContext emptyList()
+        hits.mapNotNull { element ->
+            val obj = element.jsonObject
+            val id = obj["project_id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+            ModrinthProject(
+                id = id,
+                slug = obj["slug"]?.jsonPrimitive?.content ?: id,
+                title = obj["title"]?.jsonPrimitive?.content ?: id,
+                description = obj["description"]?.jsonPrimitive?.content ?: "",
+                downloads = obj["downloads"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
+                iconUrl = obj["icon_url"]?.jsonPrimitive?.content ?: "",
+            )
+        }
+    }
+
     suspend fun versions(projectId: String): List<ModrinthVersion> = withContext(Dispatchers.IO) {
         val body = get("https://api.modrinth.com/v2/project/$projectId/version")
         val list = json.parseToJsonElement(body).jsonArray

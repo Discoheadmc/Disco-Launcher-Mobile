@@ -65,26 +65,34 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
       içindeki sürüme özel `libraries` listesi kullanılıyor; eski kurulumlar açılışta otomatik yenileniyor
 - [x] **Fabric yükleyici** (`FabricInstaller`): meta.fabricmc.net'ten loader + profil, Maven kütüphaneleri, `inheritsFrom`
       profili, oluşturma diyaloğunda "Fabric yükleyici" anahtarı; 1.20.4 + Fabric Loader 0.20.1 cihazda açıldı (FPS 57)
-- [ ] Fabric API / mod jar yönetimi ve Forge/NeoForge kurulumu
-- [ ] LWJGL 3.4.1 gerektiren yeni sürümler (26.x) için sürüme göre LWJGL bileşeni seçimi
+- [x] **Fabric API + mod yönetimi** (Aşama C'de tamamlandı: `ModsManager`, `ModsDialog`)
+- [ ] Forge / NeoForge kurulumu
+- [ ] LWJGL 3.4.1+ isteyen yeni sürümler (26.x) için sürüme göre LWJGL bileşeni seçimi
 - [ ] `targetSdk` yükseltmesi ve 16 KB sayfa hizalı native kütüphaneler
 
 ## ⏳ Aşama C — Masaüstü ile parite (0.4.x)
 
 - [x] Fabric yükleyici kurulumu (Aşama B'de tamamlandı — `inheritsFrom` zinciri, oluşturma diyaloğu)
-- [ ] Mod yönetimi: Fabric API kurulumu, mod jar'larını instance'a ekleme/çıkarma, CurseForge & Modrinth mod arama
+- [x] **Mod yönetimi** (`ModsManager` + `ModsDialog`, iki panelli): Fabric API tek tuşla indirme, Modrinth mod arama
+      (`searchMods`, sürüm + fabric filtreli) ve kurma, cihazdan `.jar` ekleme (SAF), aç/kapat (`.jar` ↔ `.jar.disabled`),
+      silme; Fabric instance'ında 1.20.4 + Fabric API 0.97.3 + Lithium ile cihazda açıldı (FPS 51)
+- [ ] CurseForge mod arama (Modrinth hazır)
 - [ ] Forge / NeoForge kurulumu
 - [ ] CurseForge desteği (kullanıcının kendi API anahtarı)
 - [ ] Kaplama & pelerin yönetimi (yerel yggdrasil ucu ile çevrimdışı skin)
-- [ ] instance dışa/içe aktarma, i18n
+- [x] **instance dışa/içe aktarma** (`InstanceTransfer`): zip arşivi (`disco-instance.json` + instance klasörü, `logs`/`crash-reports`
+      hariç), dışa aktarma SAF `CreateDocument` ile, içe aktarma `OpenDocument` + zip-slip koruması; cihazda doğrulandı
+      (dışa aktar → içe aktar → iki modlu Fabric instance açıldı)
+- [ ] i18n (şu an yalnızca Türkçe)
 
-## Bilinen sınırlar (0.3.0)
+## Bilinen sınırlar (0.4.0)
 
 - Dokunmatik kontroller temel seviyede (sabit joystick + tuşlar); düzenleyici yok. Klavye ve gamepad destekleniyor.
-- Fabric yükleyici kurulur; Fabric API ve mod jar'ları otomatik indirilmez (elle `mods/` klasörüne atılabilir).
-- 26.x gibi LWJGL 3.4.1 isteyen sürümler için bileşen seçimi henüz otomatik değil (3.3.3 kullanılıyor).
+- Mod yönetimi yalnızca Fabric instance'ları için (Modrinth + cihazdan `.jar`); Forge/NeoForge ve CurseForge yok.
+- 26.x sürümleri **Java 25** ve LWJGL `3.4.3-mojang` (SDL) ister; gömülü JRE 17/21 ve LWJGL 3.3.3 ile açılmaz.
+- 1.20.5+ sürümleri Java 21 ister; gömülü `jre-21` ile 1.21.1 cihazda açıldı.
+- Dışa aktarma yalnızca instance klasörünü (`saves`, `mods`, `config`…) taşır; sürüm kütüphaneleri/JRE hedef cihazda ayrıca kurulur.
 - Renderer'lar: GL4ES varsayılan ve akıcı; Krypton (NG-GL4ES) ve MobileGlues açılıyor ama bu cihazda yavaş.
-- 1.20.5+ / 26.x sürümleri Java 21 ister; gömülü `jre-21` paketi var, akış doğrulanacak.
 - `targetSdk` bilinçli olarak 28: JRE binary'lerinin `exec`'i ve eski davranışlar için; yükseltme ayrı iş.
 - JRE ve LWJGL bileşenleri APK'ya gömülüdür (APK ~132 MB); ileride isteğe bağlı indirmeye taşınabilir.
 - Native kütüphaneler 4 KB sayfa hizalı (debug derlemede Samsung 16 KB uyarısı gösterir; cihaz 4 KB).

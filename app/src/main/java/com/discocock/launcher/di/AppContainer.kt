@@ -2,6 +2,7 @@ package com.discocock.launcher.di
 
 import android.content.Context
 import com.discocock.launcher.data.AccountsRepository
+import com.discocock.launcher.data.InstanceTransfer
 import com.discocock.launcher.data.InstancesRepository
 import com.discocock.launcher.data.SettingsRepository
 import com.discocock.launcher.engine.EngineAssets
@@ -10,6 +11,7 @@ import com.discocock.launcher.game.DownloadManager
 import com.discocock.launcher.game.FabricInstaller
 import com.discocock.launcher.game.GameInstaller
 import com.discocock.launcher.game.GameLauncher
+import com.discocock.launcher.game.ModsManager
 import com.discocock.launcher.game.MrpackInstaller
 import com.discocock.launcher.game.RuntimeManager
 import com.discocock.launcher.net.MicrosoftAuth
@@ -26,6 +28,7 @@ class AppContainer(val appContext: Context) {
     val settings = SettingsRepository(appContext)
     val accounts = AccountsRepository(appContext)
     val instances = InstancesRepository(appContext, paths)
+    val transfer = InstanceTransfer(paths, instances)
     val mojang = MojangApi()
     val modrinth = ModrinthApi()
     val microsoftAuth = MicrosoftAuth()
@@ -34,6 +37,7 @@ class AppContainer(val appContext: Context) {
     val installer = GameInstaller(paths, mojang)
     val fabric = FabricInstaller(paths, installer)
     val mrpackInstaller = MrpackInstaller()
+    val mods = ModsManager(paths, instances, modrinth)
     val downloads = DownloadManager(appContext, installer, runtimes, mrpackInstaller, instances, fabric)
 
     // GPL-3.0 in-process runtime (Zalith/Pojav-derived JNI + LWJGL-Android + bundled JREs).

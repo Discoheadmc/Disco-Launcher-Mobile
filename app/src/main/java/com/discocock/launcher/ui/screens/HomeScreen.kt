@@ -1,5 +1,7 @@
 package com.discocock.launcher.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -129,8 +131,64 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
 
     var showCreateDialog by remember { mutableStateOf(false) }
     var detailInstance by remember { mutableStateOf<Instance?>(null) }
+    var modsInstance by remember { mutableStateOf<Instance?>(null) }
     var launchError by remember { mutableStateOf<String?>(null) }
     var showLog by remember { mutableStateOf(false) }
+    var exportInstance by remember { mutableStateOf<Instance?>(null) }
+    var pendingExport by remember { mutableStateOf<Instance?>(null) }
+    var infoMessage by remember { mutableStateOf<String?>(null) }
+
+    // Dışa aktarma: CreateDocument ile hedef .zip seçilir, ardından InstanceTransfer.export çalışır.
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri ->
+        val ins = pendingExport
+        pendingExport = null
+        if (uri != null && ins != null) {
+            scope.launch {
+                val result = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        container.transfer.export(ins, out).getOrThrow()
+                    } ?: error("Çıktı akışı açılamadı")
+                }
+                result.onSuccess { infoMessage = "Dışa aktarıldı: ${ins.name}.zip" }
+                    .onFailure {
+                        launchError = "Dışa aktarma başarısız: ${it.message ?: it.javaClass.simpleName}"
+                    }
+            }
+        }
+    }
+
+    // İçe aktarma: OpenDocument ile .zip seçilir, ardından InstanceTransfer.import çalışır.
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        container.transfer.import(input).getOrThrow()
+                    } ?: error("Girdi akışı açılamadı")
+                }
+                result.onSuccess { infoMessage = "İçe aktarıldı: ${it.name}" }
+                    .onFailure {
+                        launchError = "İçe aktarma başarısız: ${it.message ?: it.javaClass.simpleName}"
+                    }
+            }
+        }
+    }
+
+    LaunchedEffect(exportInstance) {
+        val ins = exportInstance ?: return@LaunchedEffect
+        exportInstance = null
+        pendingExport = ins
+        val fileName = ins.name.filter { it.isLetterOrDigit() || it in " ._-" }.trim().ifBlank { "instance" }
+        runCatching { exportLauncher.launch("$fileName-disco.zip") }
+            .onFailure {
+                pendingExport = null
+                launchError = "Dışa aktarma başlatılamadı: ${it.message}"
+            }
+    }
 
     fun quickLaunch(instance: Instance) {
         scope.launch { launchHomeInstance(context, container, instance) { msg -> launchError = msg } }
@@ -206,6 +264,9 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                 onOpen = { detailInstance = it },
                 onNew = { showCreateDialog = true },
                 onQuickLaunch = { quickLaunch(it) },
+                onImport = {
+                    importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                },
             )
         }
         val accountBlock: @Composable (Modifier) -> Unit = { mod ->
@@ -270,9 +331,17 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                 }
             },
             onShowLog = { showLog = true },
+            onOpenMods = {
+                detailInstance = null
+                modsInstance = instance
+            },
             onDelete = {
                 detailInstance = null
                 scope.launch { container.instances.delete(instance.id) }
+            },
+            onExport = {
+                detailInstance = null
+                exportInstance = instance
             },
         )
     }
@@ -326,12 +395,25 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
         LogDialog(lines = container.launcher.logSnapshot(), onDismiss = { showLog = false })
     }
 
+    modsInstance?.let { instance ->
+        ModsDialog(instance = instance, onDismiss = { modsInstance = null })
+    }
+
     launchError?.let { message ->
         AlertDialog(
             onDismissRequest = { launchError = null },
             title = { Text("Hata") },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { launchError = null }) { Text("Tamam") } },
+        )
+    }
+
+    infoMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { infoMessage = null },
+            title = { Text("Tamamlandı") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { infoMessage = null }) { Text("Tamam") } },
         )
     }
 }
@@ -567,10 +649,14 @@ private fun InstancesSection(
     onOpen: (Instance) -> Unit,
     onNew: () -> Unit,
     onQuickLaunch: (Instance) -> Unit,
+    onImport: () -> Unit,
 ) {
     Column(modifier) {
         SectionTitle("Sürümleriniz") {
-            GlassChip("+ Yeni", onClick = onNew)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip("İçe Aktar", onClick = onImport)
+                GlassChip("+ Yeni", onClick = onNew)
+            }
         }
         Spacer(Modifier.height(12.dp))
         if (instances.isEmpty()) {
@@ -906,7 +992,9 @@ private fun InstanceDetailDialog(
     onInstall: () -> Unit,
     onSave: (ramMb: Int, serverAddress: String) -> Unit,
     onShowLog: () -> Unit,
+    onOpenMods: () -> Unit,
     onDelete: () -> Unit,
+    onExport: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     var editRam by remember(instance.id) { mutableStateOf(instance.javaMemoryMb.toFloat()) }
@@ -962,6 +1050,9 @@ private fun InstanceDetailDialog(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { onSave(editRam.toInt(), editServer) }) { Text("Kaydet") }
                 TextButton(onClick = onShowLog) { Text("Log") }
+                if (instance.loader == "fabric") {
+                    TextButton(onClick = onOpenMods) { Text("Modlar") }
+                }
                 if (!installed) {
                     TextButton(onClick = onInstall) { Text("Kur") }
                 }
@@ -979,6 +1070,7 @@ private fun InstanceDetailDialog(
                 IconButton(onClick = onDelete) {
                     Icon(Icons.Rounded.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
                 }
+                TextButton(onClick = onExport) { Text("Dışa Aktar") }
                 TextButton(onClick = onDismiss) { Text("Kapat") }
             }
         },
