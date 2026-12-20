@@ -17,8 +17,8 @@ android {
         // JRE binary allowed on Android 10+ (W^X restriction only applies to
         // apps targeting >= 29). The JNI runtime will allow raising this.
         targetSdk = 28
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

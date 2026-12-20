@@ -20,10 +20,9 @@
 
 ---
 
-> ⚠️ **Durum (0.2.x):** Arayüz, hesaplar, sürüm/instance/mod paketi indirme ve arka plan
-> indirmeleri çalışır durumda. Oyunun Android'de **grafik olarak açılması** için
-> GPL-3.0 runtime entegrasyonu (Zalith/Pojav JNI katmanı + LWJGL-Android) sıradaki iştir;
-> bkz. [ROADMAP](ROADMAP.md).
+> ✅ **Durum (0.3.0):** Oyun **telefonda açılıyor** — GPL-3.0 runtime (Zalith/Pojav JNI katmanı + LWJGL-Android + EGL
+> köprüsü + gömülü JRE 17/21) ile 1.20.4 vanilla aynı süreçte çalıştı (ses, atlaslar, render thread).
+> Dokunmatik kontroller, renderer seçimi ve mod yükleyiciler sıradaki işler — bkz. [ROADMAP](ROADMAP.md).
 
 ## ✨ Özellikler
 

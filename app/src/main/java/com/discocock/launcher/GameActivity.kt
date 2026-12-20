@@ -120,7 +120,9 @@ class GameActivity : ComponentActivity(), TextureView.SurfaceTextureListener {
                 }
                 val instance = instances.firstOrNull { it.id == instanceId }
                     ?: run { showStatus("Instance bulunamadı"); finish(); return@launch }
+                // Fresh process (:game): repositories start empty, load from disk on demand.
                 val account = container.accounts.activeAccount()
+                    ?: run { container.accounts.load(); container.accounts.activeAccount() }
                     ?: run { showStatus("Hesap yok — önce bir hesap ekle"); finish(); return@launch }
                 val info = container.installer.installedInfo(instance.versionId)
                     ?: run { showStatus("Kurulum tamamlanmamış — sürümü yeniden kur"); finish(); return@launch }

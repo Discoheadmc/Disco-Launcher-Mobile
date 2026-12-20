@@ -37,38 +37,43 @@ class EngineLauncher(
         return if (minor > 20 || (minor == 20 && patch >= 5)) 21 else 17
     }
 
+    /** Directory used as HOME / working dir when no instance is involved (probe). */
+    private fun scratchHome(): File = File(paths.root, "engine-home").apply { mkdirs() }
+
     /**
-     * Blocking launch; call from a dedicated IO thread (the JVM runs until the game exits).
-     * The bridge window must already be set up ([ZLBridge.setupBridgeWindow]).
-     *
-     * @return JVM exit code (0 = normal exit)
+     * Environment, stdout/stderr capture and native library preloading — the
+     * part shared by a real launch and by [probe].
      */
-    @Suppress("DEPRECATION")
-    fun launch(
-        instance: Instance,
-        account: Account,
-        info: InstalledVersionInfo,
-        javaVersion: Int,
+    private fun setupNative(
+        jre: File,
+        home: File,
         screenWidth: Int,
         screenHeight: Int,
-        extraJvmArgs: List<String>,
-        log: (String) -> Unit = {},
-    ): Int {
-        val jre = assets.jreDir(javaVersion)
+        log: (String) -> Unit,
+    ) {
         val javaHome = jre.absolutePath
         val nativeLib = context.applicationInfo.nativeLibraryDir
         val lwjglNatives = assets.lwjglNativesDir.absolutePath
         val jnaDir = File(assets.jnaDir, "arm64-v8a")
         val cache = assets.cacheDir.apply { mkdirs() }
-        val instanceDir = File(paths.root, instance.id).apply { mkdirs() }
-        val versionDir = File(paths.versionsDir, instance.versionId)
-        val clientJar = File(versionDir, "${instance.versionId}.jar")
 
-        // ---------------------------------------------------------------- environment
+        // IMPORTANT: the LD_LIBRARY_PATH *environment variable* must NOT contain a
+        // directory with libjvm.so — OpenJDK's RequiresSetenv() would then decide
+        // to re-exec the launcher (execv of the app-data java binary, which fails).
+        // The dynamic linker still finds the JRE libs through
+        // ZLBridge.setLdLibraryPath() -> android_update_LD_LIBRARY_PATH().
+        val envLdPath = listOf(
+            lwjglNatives,
+            jnaDir.absolutePath,
+            nativeLib,
+            "/system/lib64",
+            "/vendor/lib64",
+            "/vendor/lib64/hw",
+            "/system_ext/lib64",
+        ).joinToString(":")
         val ldPath = listOf(
             "$javaHome/lib",
             "$javaHome/lib/server",
-            "$javaHome/lib/jli",
             lwjglNatives,
             jnaDir.absolutePath,
             nativeLib,
@@ -80,9 +85,9 @@ class EngineLauncher(
 
         val env = linkedMapOf(
             "JAVA_HOME" to javaHome,
-            "HOME" to instanceDir.absolutePath,
+            "HOME" to home.absolutePath,
             "TMPDIR" to cache.absolutePath,
-            "LD_LIBRARY_PATH" to ldPath,
+            "LD_LIBRARY_PATH" to envLdPath,
             "PATH" to ("$javaHome/bin:" + (System.getenv("PATH") ?: "/system/bin")),
             "POJAV_NATIVEDIR" to nativeLib,
             "AWTSTUB_WIDTH" to screenWidth.toString(),
@@ -117,7 +122,6 @@ class EngineLauncher(
             LoggerBridge.start(logFile.absolutePath)
         }
 
-        // ---------------------------------------------------------------- native libraries
         log("JRE kütüphaneleri yükleniyor…")
         val libDir = File(jre, "lib")
         val coreLibs = listOf(
@@ -130,10 +134,190 @@ class EngineLauncher(
             if (f.exists()) ZLBridge.dlopen(f.absolutePath) else log("uyarı: yok → $rel")
         }
         jre.walkTopDown()
-            .filter { it.isFile && it.name.endsWith(".so") && it.parentFile?.name != "jli" }
+            .filter { it.isFile && it.name.endsWith(".so") }
             .forEach { runCatching { ZLBridge.dlopen(it.absolutePath) } }
         ZLBridge.dlopen("$nativeLib/libopenal.so")
         ZLBridge.dlopen("$nativeLib/libgl4es_114.so")
+    }
+
+    /**
+     * Diagnostic probe #2: runs the bundled `bin/java -version` as a separate
+     * OS process (no JNI, no ART sharing) and captures its output. Blocking.
+     */
+    fun probeExec(log: (String) -> Unit = {}): Int {
+        val jre = assets.jreDir(17)
+        val pb = ProcessBuilder(File(jre, "bin/java").absolutePath, "-version")
+            .redirectErrorStream(true)
+        val env = pb.environment()
+        env["JAVA_HOME"] = jre.absolutePath
+        env["LD_LIBRARY_PATH"] = "${jre.absolutePath}/lib:${jre.absolutePath}/lib/server:${jre.absolutePath}/lib/jli"
+        env["HOME"] = scratchHome().absolutePath
+        env["TMPDIR"] = assets.cacheDir.apply { mkdirs() }.absolutePath
+        android.util.Log.i("DiscoExec", "starting: ${pb.command()}")
+        val process = pb.start()
+        process.inputStream.bufferedReader().forEachLine { line ->
+            android.util.Log.i("DiscoExec", line)
+            log(line)
+        }
+        val code = process.waitFor()
+        android.util.Log.i("DiscoExec", "exit code=$code")
+        return code
+    }
+
+    /**
+     * Diagnostic probe #3 (bisect): calls JLI_Launch with `-version` and NO
+     * setup at all — no env changes, no logger, no pre-dlopens.
+     */
+    fun probeBare(): Int {
+        val jre = assets.jreDir(17)
+        val args = arrayOf(File(jre, "bin/java").absolutePath, "-version")
+        val libjli = File(jre, "lib/libjli.so").absolutePath
+        android.util.Log.i("DiscoEngine", "probeBare: preloading libjli=${ZLBridge.dlopen(libjli)}")
+        android.util.Log.i("DiscoEngine", "probeBare: calling VMLauncher.launchJVM")
+        val code = VMLauncher.launchJVM(args)
+        android.util.Log.i("DiscoEngine", "probeBare: returned $code")
+        return code
+    }
+
+    /**
+     * Bisect probe: runs `java -version` in-process with an increasing amount
+     * of our setup enabled (level 1 = env only … level 5 = full setupNative).
+     */
+    fun probeStep(level: Int, javaVersion: Int = 17): Int {
+        val jre = assets.jreDir(javaVersion)
+        val javaBin = File(jre, "bin/java").absolutePath
+        val libjli = File(jre, "lib/libjli.so").absolutePath
+        val javaHome = jre.absolutePath
+        val nativeLib = context.applicationInfo.nativeLibraryDir
+        val cache = assets.cacheDir.apply { mkdirs() }
+        val lwjglNatives = assets.lwjglNativesDir.absolutePath
+        val jnaDir = File(assets.jnaDir, "arm64-v8a")
+        // See setupNative(): the env LD_LIBRARY_PATH must stay free of libjvm.so dirs.
+        val envLdPath = listOf(
+            lwjglNatives, jnaDir.absolutePath, nativeLib,
+            "/system/lib64", "/vendor/lib64", "/vendor/lib64/hw", "/system_ext/lib64",
+        ).joinToString(":")
+        val ldPath = "$javaHome/lib:$javaHome/lib/server:$envLdPath"
+        android.util.Log.i("DiscoProbe", "level=$level start")
+
+        if (level >= 1) {
+            val env = linkedMapOf(
+                "JAVA_HOME" to javaHome,
+                "HOME" to scratchHome().absolutePath,
+                "TMPDIR" to cache.absolutePath,
+                "LD_LIBRARY_PATH" to envLdPath,
+                "PATH" to ("$javaHome/bin:" + (System.getenv("PATH") ?: "/system/bin")),
+                "POJAV_NATIVEDIR" to nativeLib,
+                "AWTSTUB_WIDTH" to "1280",
+                "AWTSTUB_HEIGHT" to "720",
+                "ALSOFT_DRIVERS" to "opensl",
+                "POJAV_RENDERER" to "opengles2",
+                "LIBGL_ES" to "2",
+                "LIBGL_MIPMAP" to "3",
+                "LIBGL_NOERROR" to "1",
+                "LIBGL_NOINTOVLHACK" to "1",
+                "LIBGL_NORMALIZE" to "1",
+            )
+            runCatching { env["DALVIK_JAVAVM"] = ZLBridge.getJavaVMPointer().toString() }
+            runCatching { env["DALVIK_APPLICATION"] = ZLBridge.jObjectToString(context.applicationContext) }
+            for ((key, value) in env) runCatching { Os.setenv(key, value, true) }
+        }
+        if (level >= 2) {
+            val logFile = File(cache, "latestlog-step.txt").apply { if (!exists()) createNewFile() }
+            runCatching {
+                LoggerBridge.setListener(object : LoggerBridge.EventLogListener {
+                    override fun onEventLogged(text: String?) {
+                        android.util.Log.i("DiscoJVM", text ?: "")
+                    }
+                })
+                LoggerBridge.start(logFile.absolutePath)
+            }
+        }
+        if (level >= 3) ZLBridge.setLdLibraryPath(ldPath)
+
+        android.util.Log.i("DiscoProbe", "preloading libjli=${ZLBridge.dlopen(libjli)}")
+        if (level >= 4) {
+            val libDir = File(jre, "lib")
+            listOf(
+                "server/libjvm.so", "libfreetype.so", "libverify.so", "libjava.so",
+                "libnet.so", "libnio.so", "libawt.so", "libawt_headless.so", "libfontmanager.so",
+            ).forEach { rel -> val f = File(libDir, rel); if (f.exists()) ZLBridge.dlopen(f.absolutePath) }
+            jre.walkTopDown().filter { it.isFile && it.name.endsWith(".so") }
+                .forEach { runCatching { ZLBridge.dlopen(it.absolutePath) } }
+        }
+        if (level >= 5) {
+            ZLBridge.dlopen("$nativeLib/libopenal.so")
+            ZLBridge.dlopen("$nativeLib/libgl4es_114.so")
+        }
+
+        android.util.Log.i("DiscoProbe", "level=$level calling launchJVM")
+        val code = VMLauncher.launchJVM(arrayOf(javaBin, "-version"))
+        android.util.Log.i("DiscoProbe", "level=$level returned $code")
+        return code
+    }
+
+    /** Bare probe + stdout/stderr capture only (no env, no extra dlopens). */
+    fun probeBareLog(log: (String) -> Unit = {}): Int {
+        val jre = assets.jreDir(17)
+        val cache = assets.cacheDir.apply { mkdirs() }
+        val logFile = File(cache, "latestlog-bare.txt").apply { if (!exists()) createNewFile() }
+        runCatching {
+            LoggerBridge.setListener(object : LoggerBridge.EventLogListener {
+                override fun onEventLogged(text: String?) {
+                    android.util.Log.i("DiscoJVM", text ?: "")
+                    log(text ?: "")
+                }
+            })
+            LoggerBridge.start(logFile.absolutePath)
+        }
+        android.util.Log.i("DiscoEngine", "probeBareLog: preloading libjli=${ZLBridge.dlopen(File(jre, "lib/libjli.so").absolutePath)}")
+        val code = VMLauncher.launchJVM(arrayOf(File(jre, "bin/java").absolutePath, "-version"))
+        android.util.Log.i("DiscoEngine", "probeBareLog: returned $code")
+        return code
+    }
+
+    /**
+     * Diagnostic probe: boots the bundled JRE with `-version` only (no game,
+     * no LWJGL) to verify that the in-process JVM starts. Blocking.
+     */
+    fun probe(javaVersion: Int = 17, log: (String) -> Unit = {}): Int {
+        val jre = assets.jreDir(javaVersion)
+        setupNative(jre, scratchHome(), 1280, 720, log)
+        val args = arrayOf(File(jre, "bin/java").absolutePath, "-version")
+        android.util.Log.i("DiscoEngine", "probe: calling VMLauncher.launchJVM(${args.joinToString(" ")})")
+        val code = VMLauncher.launchJVM(args)
+        android.util.Log.i("DiscoEngine", "probe: launchJVM returned $code")
+        return code
+    }
+
+    /**
+     * Blocking launch; call from a dedicated IO thread (the JVM runs until the game exits).
+     * The bridge window must already be set up ([ZLBridge.setupBridgeWindow]).
+     *
+     * @return JVM exit code (0 = normal exit)
+     */
+    @Suppress("DEPRECATION")
+    fun launch(
+        instance: Instance,
+        account: Account,
+        info: InstalledVersionInfo,
+        javaVersion: Int,
+        screenWidth: Int,
+        screenHeight: Int,
+        extraJvmArgs: List<String>,
+        log: (String) -> Unit = {},
+    ): Int {
+        val jre = assets.jreDir(javaVersion)
+        val javaHome = jre.absolutePath
+        val nativeLib = context.applicationInfo.nativeLibraryDir
+        val lwjglNatives = assets.lwjglNativesDir.absolutePath
+        val jnaDir = File(assets.jnaDir, "arm64-v8a")
+        val cache = assets.cacheDir.apply { mkdirs() }
+        val instanceDir = File(paths.root, instance.id).apply { mkdirs() }
+        val versionDir = File(paths.versionsDir, instance.versionId)
+        val clientJar = File(versionDir, "${instance.versionId}.jar")
+
+        setupNative(jre, instanceDir, screenWidth, screenHeight, log)
 
         // ---------------------------------------------------------------- arguments
         val lwjglJars = assets.lwjglDir.listFiles { f -> f.isFile && f.name.endsWith(".jar") }

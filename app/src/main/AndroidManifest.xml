@@ -32,9 +32,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Dedicated process: the in-process JVM (like Zalith's :game process) must not share
+             the main app process with Compose/HWUI. -->
         <activity
             android:name=".GameActivity"
             android:exported="false"
+            android:process=":game"
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTask"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density"

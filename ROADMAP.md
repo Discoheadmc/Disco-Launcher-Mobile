@@ -38,18 +38,25 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
 + input köprüsü + JNI ile JVM başlatma gerekir. Bu nedenle runtime,
 **GPL-3.0** lisanslı Zalith Launcher 2 / PojavLauncher C katmanından türetilecek.
 
-- [x] **JNI katmanı projeye dahil ve NPK ile derleniyor**: Zalith/Pojav `jni/` kaynakları (`jre_launcher`, `egl_bridge`,
+- [x] **JNI katmanı projeye dahil ve NDK ile derleniyor**: Zalith/Pojav `jni/` kaynakları (`jre_launcher`, `egl_bridge`,
       `input_bridge_v3`, `sdl_hook`, `awt_bridge`, ctxbridges, jsound, flite…) → `libpojavexec.so`, `libexithook.so`,
       `libpojavexec_awt.so`, `libdriver_helper.so`, `libvulkan_check.so`, `liblinkerhook.so`, `libjsound.so`, `libbytehook.so`
       (paket adı `com_discocock_launcher`'a uyarlandı, NDK 27 + bytehook prefab)
-- [ ] Java köprü sınıfları (`ZLBridge`, `LoggerBridge`, `ZLNativeInvoker`, `SdlBridge`, `VulkanChecker`, `FliteTts`)
-      ve JNI çağrı sarmalayıcıları
-- [ ] LWJGL-Android: Zalith LWJGL fork'unun jar'ları + native kütüphaneleri assets'e ekle
-- [ ] Runtime bileşenleri: JRE 17/21 (caciocavallo, JNA, authlib-injector) paketleme
-- [ ] Yeni başlatma akışı: `JNI_CreateJavaVM` ile aynı süreçte JVM + GL surface
-- [ ] Renderer seçimi (GL4ES / NGGL4ES / LTW) ve oyun içi ekran
-- [ ] Dokunmatik kontroller + sanal fare/klavye + gamepad
-- [ ] `targetSdk` yükseltmesi (process exec bağımlılığı kalkınca)
+- [x] Java köprü sınıfları (`ZLBridge`, `LoggerBridge`, `ZLNativeInvoker`, `SdlBridge`, `VulkanChecker`, `FliteTts`,
+      `CriticalNativeTest`, `VMLauncher`) + Dalvik tarafı `org.lwjgl.glfw.CallbackBridge` shim'i (9 input native'i)
+- [x] LWJGL-Android: Zalith LWJGL 3.3.3 fork jar'ları + native AAR'ları (lwjgl natives, SDL, openal) + gl4es/ANGLE/OSMesa jniLibs
+- [x] Runtime bileşenleri: gömülü JRE 17 + JRE 21 (Zalith repack), caciocavallo 17, JNA; stub `libawt_xawt.so`/`libjsound.so`
+      JRE lib klasörüne kopyalanıyor
+- [x] Yeni başlatma akışı: `EngineLauncher` (env + `dlopen` zinciri + JVM/oyun argümanları + `VMLauncher.launchJVM`),
+      `GameActivity` ayrı `:game` sürecinde (TextureView surface → EGL köprüsü), `LoggerBridge` ile canlı JVM logu
+- [x] **1.20.4 vanilla telefonda açıldı** (Galaxy A57, Android 17): ses motoru, atlas'lar, render thread çalışıyor
+- [x] `LD_LIBRARY_PATH` tuzağı: env değişkenine JRE lib dizinleri konmuyor (OpenJDK `RequiresSetenv` re-exec'i engellendi);
+      linker yolu `android_update_LD_LIBRARY_PATH` ile veriliyor
+- [x] Paralel sürüm indirme (8 eşzamanlı, hash tekilleştirmeli, kaldığı yerden devam)
+- [ ] Dokunmatik kontroller (joystick, tuşlar), sanal klavye/fare, gamepad
+- [ ] Renderer seçimi (GL4ES / NGGL4ES / MobileGlues / Zink…) ve Ayarlar'dan yönetimi
+- [ ] Oyun içi menü (FPS, çıkış, ayarlar), Java 21 gerektiren sürümler için JRE 21 akışının doğrulanması
+- [ ] `targetSdk` yükseltmesi ve 16 KB sayfa hizalı native kütüphaneler
 
 ## ⏳ Aşama C — Masaüstü ile parite (0.4.x)
 
@@ -58,12 +65,13 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
 - [ ] Kaplama & pelerin yönetimi (yerel yggdrasil ucu ile çevrimdışı skin)
 - [ ] instance dışa/içe aktarma, i18n
 
-## Bilinen sınırlar (0.2.0)
+## Bilinen sınırlar (0.3.0)
 
-- Oyun JVM'i başlar ama GL init'inde durur: LWJGL-Android köprüsü Aşama B'de.
-- **1.20.5+ Java 21 gerektirir**; katalogda henüz JRE 21 yok (Pojav
-  depolarında sadece jre17/jre8 var). JRE 17 ile 1.17–1.20.4 hedeflenir.
-- `targetSdk` bilinçli olarak 28: exec() izni için. Aşama B'de JNI ile yükselir.
-- JRE, exec izni olan **dahili depoda** tutulur (harici depolama `noexec`).
+- Oyun açılıyor ancak dokunmatik kontroller henüz yok (temel fare: dokun = sol tık, sürükle = imleç).
+- Renderer şimdilik sabit GL4ES (`opengles2`); diğerleri Ayarlar'a eklenecek.
+- 1.20.5+ / 26.x sürümleri Java 21 ister; gömülü `jre-21` paketi var, akış doğrulanacak.
+- `targetSdk` bilinçli olarak 28: JRE binary'lerinin `exec`'i ve eski davranışlar için; yükseltme ayrı iş.
+- JRE ve LWJGL bileşenleri APK'ya gömülüdür (APK ~132 MB); ileride isteğe bağlı indirmeye taşınabilir.
+- Native kütüphaneler 4 KB sayfa hizalı (debug derlemede Samsung 16 KB uyarısı gösterir; cihaz 4 KB).
 - SHA1 doğrulaması atlanıyor (indirmeler boyut kontrolüyle).
 - Microsoft client_id varsayılan boş — Ayarlar'dan girilmeli.

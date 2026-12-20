@@ -55,6 +55,7 @@ class EngineAssets(private val context: Context, val root: File) {
             onProgress("Java runtime çıkarılıyor ($name)…")
             extractJre(name, jre)
         }
+        installStubLibs(jre)
         if (!File(lwjglDir, "lwjgl.jar").exists()) {
             onProgress("LWJGL bileşenleri hazırlanıyor…")
             copyAssetTree("runtime/lwjgl/3.3.3", lwjglDir)
@@ -74,6 +75,23 @@ class EngineAssets(private val context: Context, val root: File) {
         }
         onProgress("Hazır")
         jre
+    }
+
+    /**
+     * The JRE's AWT expects `libawt_xawt.so` (and `libjsound.so`) inside `<jre>/lib`.
+     * Those are Android stub libraries built by our NDK layer, shipped in the APK's
+     * native lib dir — copy them into the runtime (same as Zalith's RuntimesManager).
+     */
+    private fun installStubLibs(jre: File) {
+        val nativeLib = File(context.applicationInfo.nativeLibraryDir)
+        val libDir = File(jre, "lib").apply { mkdirs() }
+        for (name in STUB_LIBS) {
+            val src = File(nativeLib, name)
+            val dst = File(libDir, name)
+            if (src.exists() && (!dst.exists() || dst.length() != src.length())) {
+                runCatching { src.copyTo(dst, overwrite = true) }
+            }
+        }
     }
 
     private fun extractJre(name: String, target: File) {
@@ -107,5 +125,10 @@ class EngineAssets(private val context: Context, val root: File) {
                 copyAssetTree(childAsset, File(target, child))
             }
         }
+    }
+
+    companion object {
+        /** Android stub libs from the NDK jni layer that the JRE's AWT loads from its lib dir. */
+        private val STUB_LIBS = listOf("libawt_xawt.so", "libjsound.so")
     }
 }
