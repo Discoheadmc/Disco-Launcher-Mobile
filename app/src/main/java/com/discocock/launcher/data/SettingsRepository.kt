@@ -18,6 +18,7 @@ class SettingsRepository(private val context: Context) {
     private val memoryKey = intPreferencesKey("default_memory_mb")
     private val jvmArgsKey = stringPreferencesKey("extra_jvm_args")
     private val preferredRuntimeKey = stringPreferencesKey("preferred_runtime")
+    private val rendererKey = stringPreferencesKey("renderer")
 
     /** Key of the 8 Prism-minimal accent choices (see ui.theme.AccentChoices). */
     val accentColor: Flow<String> = context.settingsDataStore.data.map { it[accentKey] ?: "indigo" }
@@ -37,6 +38,9 @@ class SettingsRepository(private val context: Context) {
 
     /** Preferred runtime name; blank = auto (first installed / device recommended). */
     val preferredRuntime: Flow<String> = context.settingsDataStore.data.map { it[preferredRuntimeKey] ?: "" }
+
+    /** Key of the selected OpenGL renderer (see engine.GameRenderers); default GL4ES. */
+    val renderer: Flow<String> = context.settingsDataStore.data.map { it[rendererKey] ?: "gl4es" }
 
     suspend fun setAccentColor(value: String) {
         context.settingsDataStore.edit { it[accentKey] = value }
@@ -60,6 +64,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setPreferredRuntime(value: String) {
         context.settingsDataStore.edit { it[preferredRuntimeKey] = value.trim() }
+    }
+
+    suspend fun setRenderer(value: String) {
+        context.settingsDataStore.edit { it[rendererKey] = value.trim() }
     }
 
     companion object {

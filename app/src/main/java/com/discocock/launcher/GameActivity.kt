@@ -1,46 +1,108 @@
 package com.discocock.launcher
 
+import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.SurfaceTexture
 import android.os.Bundle
-import android.view.Gravity
-import android.view.MotionEvent
+import android.util.Log
 import android.view.Surface
 import android.view.TextureView
-import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.discocock.launcher.bridge.ZLBridge
 import com.discocock.launcher.bridge.ZLNativeInvoker
+import com.discocock.launcher.engine.GameRenderers
+import com.discocock.launcher.input.GameInput
+import com.discocock.launcher.ui.theme.DiscoAccent
+import com.discocock.launcher.ui.theme.DiscoTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.lwjgl.glfw.CallbackBridge
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Compose-observable state of the running game session (read by the HUD). */
+class GameUiState {
+    var status by mutableStateOf("Hazırlanıyor…")
+    var started = false
+    var firstFrame by mutableStateOf(false)
+    var ended by mutableStateOf(false)
+    var fps by mutableIntStateOf(0)
+    var grabbed by mutableStateOf(false)
+}
 
 /**
- * Hosts the in-process Minecraft JVM: the [TextureView] surface is handed to
- * the EGL bridge ([ZLBridge.setupBridgeWindow]) and touch input is translated
- * to AWT mouse events for the game window.
+ * Hosts the in-process Minecraft JVM in the dedicated `:game` process: a
+ * [TextureView] provides the surface for the EGL bridge, and a Compose HUD adds
+ * touch controls (virtual mouse, joystick, action buttons, chat, in-game menu).
  */
-class GameActivity : ComponentActivity(), TextureView.SurfaceTextureListener {
+class GameActivity : ComponentActivity() {
 
-    private val container get() = (application as DiscoApplication).container
-
-    private var textureView: TextureView? = null
-    private var statusView: TextView? = null
-    private var gameSurface: Surface? = null
-    private var launched = false
+    internal val container get() = (application as DiscoApplication).container
+    internal val ui = GameUiState()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hideSystemBars()
@@ -51,90 +113,87 @@ class GameActivity : ComponentActivity(), TextureView.SurfaceTextureListener {
             return
         }
 
-        val root = FrameLayout(this)
-        val tv = TextureView(this).apply {
-            surfaceTextureListener = this@GameActivity
-            isOpaque = true
-        }
-        root.addView(tv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        val status = TextView(this).apply {
-            text = "Hazırlanıyor…"
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(0xFFEEF1FA.toInt())
-            setPadding(32, 32, 32, 32)
-        }
-        root.addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        setContentView(root)
-        textureView = tv
-        statusView = status
-
-        // Game exit callback from the native exit hook (may arrive on any thread).
+        // Native callbacks (exit hook + first frame / capture state), any thread → Compose state.
         ZLNativeInvoker.appContext = applicationContext
         ZLNativeInvoker.exitListener = { code, signal ->
-            android.util.Log.i("DiscoEngine", "jvmExit code=$code signal=$signal")
+            Log.i("DiscoEngine", "jvmExit code=$code signal=$signal")
             runOnUiThread {
-                if (!isFinishing) {
-                    showStatus("Oyun kapandı (kod $code)")
-                    finish()
-                }
+                ui.status = "Oyun kapandı (kod $code)"
+                ui.ended = true
             }
         }
-
-        // Native UI callbacks from the runtime (first frame presented, cursor grab, ...).
         CallbackBridge.listener = object : CallbackBridge.Listener {
             override fun onGraphicOutput() {
-                runOnUiThread { statusView?.visibility = android.view.View.GONE }
+                runOnUiThread { ui.firstFrame = true }
             }
 
-            override fun onGrabStateChanged(grabbed: Boolean) = Unit
+            override fun onGrabStateChanged(grabbed: Boolean) {
+                runOnUiThread { ui.grabbed = grabbed }
+            }
+
             override fun onCursorShapeChanged(shape: Int) = Unit
             override fun onDirectInputEnable() = Unit
             override fun accessAndroidClipboard(type: Int, data: String?): String? = null
             override fun notifyLauncher(type: Int, action: IntArray?): Boolean = false
         }
+
+        setContent {
+            DiscoTheme(accentColor = DiscoAccent) {
+                GameScreen(activity = this, ui = ui)
+            }
+        }
     }
 
-    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-        val surfaceObj = Surface(surface)
-        gameSurface = surfaceObj
-        startGame(surfaceObj, width, height)
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
     }
 
-    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = Unit
-    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean = true
+    private fun hideSystemBars() {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
 
-    @Suppress("DEPRECATION")
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-
-    private fun startGame(surface: Surface, width: Int, height: Int) {
-        if (launched) return
-        launched = true
+    /** Called once when the TextureView surface is available. */
+    internal fun startGame(surface: Surface, width: Int, height: Int) {
+        if (ui.started) return
+        ui.started = true
         val instanceId = intent.getStringExtra(EXTRA_INSTANCE_ID) ?: return
-
         lifecycleScope.launch {
             try {
                 val instances = container.instances.instances.value.ifEmpty {
                     container.instances.load()
                     container.instances.instances.value
                 }
-                val instance = instances.firstOrNull { it.id == instanceId }
-                    ?: run { showStatus("Instance bulunamadı"); finish(); return@launch }
-                // Fresh process (:game): repositories start empty, load from disk on demand.
+                val instance = instances.firstOrNull { it.id == instanceId } ?: run {
+                    ui.status = "Instance bulunamadı"
+                    ui.ended = true
+                    return@launch
+                }
                 val account = container.accounts.activeAccount()
                     ?: run { container.accounts.load(); container.accounts.activeAccount() }
-                    ?: run { showStatus("Hesap yok — önce bir hesap ekle"); finish(); return@launch }
-                val info = container.installer.installedInfo(instance.versionId)
-                    ?: run { showStatus("Kurulum tamamlanmamış — sürümü yeniden kur"); finish(); return@launch }
+                    ?: run {
+                        ui.status = "Hesap yok — önce bir hesap ekle"
+                        ui.ended = true
+                        return@launch
+                    }
+                val info = container.installer.installedInfo(instance.versionId) ?: run {
+                    ui.status = "Kurulum tamamlanmamış — sürümü yeniden kur"
+                    ui.ended = true
+                    return@launch
+                }
 
                 val javaVersion = container.engine.javaVersionFor(instance.versionId)
-                container.engineAssets.prepare(javaVersion) { msg -> runOnUiThread { showStatus(msg) } }
+                container.engineAssets.prepare(javaVersion) { msg -> ui.status = msg }
 
                 val extraArgs = container.settings.extraJvmArgs.first()
                     .split(Regex("\\s+"))
                     .filter { it.isNotBlank() }
+                val renderer = GameRenderers.fromKey(container.settings.renderer.first())
 
-                showStatus("Oyun penceresi bağlanıyor…")
+                ui.status = "Oyun penceresi bağlanıyor…"
                 ZLBridge.setupBridgeWindow(surface)
 
                 val exitCode = withContext(Dispatchers.IO) {
@@ -147,58 +206,472 @@ class GameActivity : ComponentActivity(), TextureView.SurfaceTextureListener {
                             screenWidth = width,
                             screenHeight = height,
                             extraJvmArgs = extraArgs,
-                        ) { line ->
-                            runOnUiThread { showStatus(line.takeLast(140)) }
-                        }
+                            log = { line -> ui.status = line.takeLast(140) },
+                            renderer = renderer,
+                        )
                     }.getOrElse { e ->
-                        runOnUiThread { showStatus("Başlatma hatası: ${e.message ?: e.javaClass.simpleName}") }
+                        ui.status = "Başlatma hatası: ${e.message ?: e.javaClass.simpleName}"
                         -1
                     }
                 }
-                if (exitCode != -1) showStatus("Oyun çıktı (kod $exitCode)")
+                if (exitCode != -1) {
+                    ui.status = "Oyun çıktı (kod $exitCode)"
+                    ui.ended = true
+                }
             } catch (e: Exception) {
-                showStatus("Hata: ${e.message ?: e.javaClass.simpleName}")
+                ui.status = "Hata: ${e.message ?: e.javaClass.simpleName}"
+                ui.ended = true
             }
         }
-    }
-
-    private fun showStatus(text: String) {
-        statusView?.text = text
-    }
-
-    private fun hideSystemBars() {
-        val controller = WindowInsetsControllerCompat(window, window.decorView)
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-    }
-
-    /** Touch → AWT mouse events for the game window (left button = AWT BUTTON1_MASK). */
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!launched) return super.onTouchEvent(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                ZLBridge.sendMousePos(event.x.toInt(), event.y.toInt())
-                ZLBridge.sendMousePress(AWT_BUTTON1, true)
-            }
-            MotionEvent.ACTION_MOVE -> ZLBridge.sendMousePos(event.x.toInt(), event.y.toInt())
-            MotionEvent.ACTION_UP -> {
-                ZLBridge.sendMousePos(event.x.toInt(), event.y.toInt())
-                ZLBridge.sendMousePress(AWT_BUTTON1, false)
-            }
-        }
-        return true
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
     }
 
     companion object {
         const val EXTRA_INSTANCE_ID = "instanceId"
-        private const val AWT_BUTTON1 = 16
 
-        fun intent(context: Context, instanceId: String): Intent =
-            Intent(context, GameActivity::class.java).putExtra(EXTRA_INSTANCE_ID, instanceId)
+        fun createIntent(context: Context, instanceId: String): android.content.Intent =
+            android.content.Intent(context, GameActivity::class.java)
+                .putExtra(EXTRA_INSTANCE_ID, instanceId)
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Game screen + HUD
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun GameScreen(activity: GameActivity, ui: GameUiState) {
+    val container = activity.container
+    val holder = remember { GameInput.Holder() }
+    var mouseMode by remember { mutableStateOf(true) } // true = touch is the mouse cursor (good for menus)
+    var controlsVisible by remember { mutableStateOf(true) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var chatOpen by remember { mutableStateOf(false) }
+    var cursor by remember { mutableStateOf(Offset.Zero) }
+    var cursorInit by remember { mutableStateOf(false) }
+
+    // Poll the game's frame rate while it is rendering.
+    LaunchedEffect(ui.firstFrame, ui.ended) {
+        while (ui.firstFrame && !ui.ended) {
+            ui.fps = GameInput.fps()
+            delay(500)
+        }
+    }
+    // Release all held keys/buttons if the session ends.
+    LaunchedEffect(ui.ended) {
+        if (ui.ended) holder.releaseAll()
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        // Game surface
+        AndroidView(
+            factory = { ctx ->
+                TextureView(ctx).apply {
+                    isOpaque = true
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            activity.startGame(Surface(st), w, h)
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        if (ui.firstFrame && !ui.ended) {
+            // Touch = mouse / look area (under the HUD buttons, which consume their own touches).
+            LookArea(
+                ui = ui,
+                mouseMode = mouseMode,
+                onCursor = { p -> cursor = p },
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (controlsVisible) {
+                ControlsOverlay(
+                    holder = holder,
+                    ui = ui,
+                    mouseMode = mouseMode,
+                    onToggleMouse = { mouseMode = !mouseMode },
+                    onChat = {
+                        if (ui.grabbed) {
+                            // In-game: open the chat screen first, then type through the dialog.
+                            GameInput.key(GameInput.KEY_T, true)
+                            GameInput.key(GameInput.KEY_T, false)
+                        }
+                        chatOpen = true
+                    },
+                    onMenu = { menuOpen = true },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+
+        if (!ui.firstFrame && !ui.ended) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    ui.status,
+                    color = Color(0xFFEEF1FA),
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(32.dp),
+                )
+            }
+        }
+
+        if (ui.ended || (!ui.firstFrame && !ui.started)) {
+            // Nothing to do: the overlay stays until the user goes back.
+            if (ui.ended) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(ui.status, color = Color(0xFFEEF1FA), fontSize = 14.sp, textAlign = TextAlign.Center)
+                }
+            }
+        }
+
+        if (menuOpen) {
+            InGameMenu(
+                ui = ui,
+                controlsVisible = controlsVisible,
+                mouseMode = mouseMode,
+                onResume = { menuOpen = false },
+                onToggleControls = { controlsVisible = !controlsVisible },
+                onToggleMouse = { mouseMode = !mouseMode },
+                onChat = {
+                    menuOpen = false
+                    chatOpen = true
+                },
+                onExit = {
+                    holder.releaseAll()
+                    activity.finishAndRemoveTask()
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                },
+            )
+        }
+
+        if (chatOpen) {
+            ChatDialog(
+                onDismiss = { chatOpen = false },
+                onSend = { text ->
+                    chatOpen = false
+                    for (c in text) GameInput.char(c.code)
+                    GameInput.key(GameInput.KEY_ENTER, true)
+                    GameInput.key(GameInput.KEY_ENTER, false)
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Full-screen touch area.
+ *  - mouseMode: touch position = mouse cursor position, pressing = left button down.
+ *  - look mode: dragging moves the virtual cursor relatively (like a grabbed mouse);
+ *    a tap is a left click at the current cursor position.
+ */
+@Composable
+private fun LookArea(ui: GameUiState, mouseMode: Boolean, onCursor: (Offset) -> Unit, modifier: Modifier) {
+    var cursor by remember { mutableStateOf<Offset?>(null) }
+    Box(
+        modifier.pointerInput(mouseMode, ui.firstFrame) {
+            if (!ui.firstFrame) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.toFloat()
+                val h = size.height.toFloat()
+                if (mouseMode) {
+                    val p = down.position
+                    cursor = p
+                    onCursor(p)
+                    GameInput.cursorPos(p.x, p.y)
+                    GameInput.mouseButton(GameInput.MOUSE_LEFT, true)
+                    drag(down.id) { change ->
+                        change.consume()
+                        val q = change.position
+                        cursor = q
+                        onCursor(q)
+                        GameInput.cursorPos(q.x, q.y)
+                    }
+                    GameInput.mouseButton(GameInput.MOUSE_LEFT, false)
+                } else {
+                    var c = cursor ?: Offset(w / 2f, h / 2f)
+                    var lastX = down.position.x
+                    var lastY = down.position.y
+                    var moved = 0f
+                    drag(down.id) { change ->
+                        change.consume()
+                        val dx = change.position.x - lastX
+                        val dy = change.position.y - lastY
+                        lastX = change.position.x
+                        lastY = change.position.y
+                        moved += abs(dx) + abs(dy)
+                        c = Offset((c.x + dx).coerceIn(0f, w - 1f), (c.y + dy).coerceIn(0f, h - 1f))
+                        cursor = c
+                        onCursor(c)
+                        GameInput.cursorPos(c.x, c.y)
+                    }
+                    if (moved < 24f) {
+                        cursor = c
+                        onCursor(c)
+                        GameInput.cursorPos(c.x, c.y)
+                        GameInput.mouseButton(GameInput.MOUSE_LEFT, true)
+                        GameInput.mouseButton(GameInput.MOUSE_LEFT, false)
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ControlsOverlay(
+    holder: GameInput.Holder,
+    ui: GameUiState,
+    mouseMode: Boolean,
+    onToggleMouse: () -> Unit,
+    onChat: () -> Unit,
+    onMenu: () -> Unit,
+    modifier: Modifier,
+) {
+    Box(modifier) {
+        // Top HUD row
+        Row(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HudPill("FPS ${ui.fps}")
+            HudPill(if (mouseMode) "Fare" else "Bakış", active = !mouseMode, onClick = onToggleMouse)
+            HudPill("Sohbet", onClick = onChat)
+            HudPill("Menü", active = true, onClick = onMenu)
+        }
+
+        // Joystick (bottom-left) → WASD
+        VirtualJoystick(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 28.dp, bottom = 24.dp),
+        ) { dx, dy ->
+            val t = 0.30f
+            holder.key(GameInput.KEY_A, dx < -t)
+            holder.key(GameInput.KEY_D, dx > t)
+            holder.key(GameInput.KEY_W, dy < -t)
+            holder.key(GameInput.KEY_S, dy > t)
+        }
+
+        // Action cluster (bottom-right)
+        Column(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = 18.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                HoldButton("Eğil", Modifier.size(58.dp)) { down -> holder.key(GameInput.KEY_LEFT_SHIFT, down) }
+                HoldButton("Env", Modifier.size(58.dp)) { down -> holder.key(GameInput.KEY_E, down) }
+                HoldButton("Kaz", Modifier.size(64.dp), accent = true) { down -> holder.button(GameInput.MOUSE_LEFT, down) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                HoldButton("Kullan", Modifier.size(58.dp)) { down -> holder.button(GameInput.MOUSE_RIGHT, down) }
+                HoldButton("Zıpla", Modifier.size(74.dp), accent = true) { down -> holder.key(GameInput.KEY_SPACE, down) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HudPill(text: String, active: Boolean = false, onClick: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(20.dp)
+    val bg = if (active) Color(0xAA3B4A8C) else Color(0x88000000)
+    val borderColor = if (active) DiscoAccent.copy(alpha = 0.8f) else Color.White.copy(alpha = 0.25f)
+    var m = Modifier
+        .clip(shape)
+        .background(bg)
+        .border(1.dp, borderColor, shape)
+    if (onClick != null) m = m.clickable(onClick = onClick)
+    Text(
+        text,
+        color = Color(0xFFEEF1FA),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = m.padding(horizontal = 12.dp, vertical = 7.dp),
+    )
+}
+
+@Composable
+private fun HoldButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+    onHold: (Boolean) -> Unit,
+) {
+    val base = if (accent) Color(0xCC4B5BD6) else Color(0x99000000)
+    val border = if (accent) DiscoAccent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.35f)
+    Box(
+        modifier
+            .clip(CircleShape)
+            .background(base)
+            .border(1.5.dp, border, CircleShape)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        onHold(true)
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            onHold(false)
+                        }
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+private fun VirtualJoystick(modifier: Modifier = Modifier, onChange: (dx: Float, dy: Float) -> Unit) {
+    var knob by remember { mutableStateOf(Offset.Zero) }
+    val baseSize = 150.dp
+    val knobSize = 58.dp
+    Box(modifier.size(baseSize), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(baseSize)
+                .clip(CircleShape)
+                .background(Color(0x66000000))
+                .border(1.5.dp, Color.White.copy(alpha = 0.30f), CircleShape),
+        )
+        Box(
+            Modifier
+                .size(knobSize)
+                .offset { IntOffset(knob.x.roundToInt(), knob.y.roundToInt()) }
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.30f))
+                .border(1.dp, Color.White.copy(alpha = 0.6f), CircleShape),
+        )
+        // Transparent touch layer covering the whole joystick area.
+        Box(
+            Modifier
+                .size(baseSize)
+                .pointerInput(Unit) {
+                    val maxR = size.width * 0.30f
+                    fun clamp(p: Offset): Offset {
+                        val len = p.getDistance()
+                        return if (len > maxR) p * (maxR / len) else p
+                    }
+                    detectDragGestures(
+                        onDragStart = { knob = Offset.Zero; onChange(0f, 0f) },
+                        onDragEnd = { knob = Offset.Zero; onChange(0f, 0f) },
+                        onDragCancel = { knob = Offset.Zero; onChange(0f, 0f) },
+                        onDrag = { change, drag ->
+                            change.consume()
+                            knob = clamp(knob + drag)
+                            onChange(knob.x / maxR, knob.y / maxR)
+                        },
+                    )
+                },
+        )
+    }
+}
+
+@Composable
+private fun InGameMenu(
+    ui: GameUiState,
+    controlsVisible: Boolean,
+    mouseMode: Boolean,
+    onResume: () -> Unit,
+    onToggleControls: () -> Unit,
+    onToggleMouse: () -> Unit,
+    onChat: () -> Unit,
+    onExit: () -> Unit,
+) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xAA07090F))
+            .clickable(onClick = onResume),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .width(340.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xF2141824))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(22.dp))
+                .clickable(enabled = false) {}
+                .padding(22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("Oyun Menüsü", color = Color(0xFFEEF1FA), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "FPS ${ui.fps} · imleç ${if (ui.grabbed) "oyun tarafından yakalandı" else "serbest"}",
+                color = Color(0xFF9AA3B8),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            MenuButton("Devam Et", primary = true, onClick = onResume)
+            Spacer(Modifier.height(8.dp))
+            MenuButton(
+                if (controlsVisible) "Kontrolleri Gizle" else "Kontrolleri Göster",
+                onClick = onToggleControls,
+            )
+            Spacer(Modifier.height(8.dp))
+            MenuButton(
+                "Dokunmatik: ${if (mouseMode) "Fare" else "Bakış"} (değiştir)",
+                onClick = onToggleMouse,
+            )
+            Spacer(Modifier.height(8.dp))
+            MenuButton("Sohbet", onClick = onChat)
+            Spacer(Modifier.height(8.dp))
+            MenuButton("Oyundan Çık", danger = true, onClick = onExit)
+        }
+    }
+}
+
+@Composable
+private fun MenuButton(text: String, primary: Boolean = false, danger: Boolean = false, onClick: () -> Unit) {
+    val container = when {
+        danger -> Color(0xFF7F1D1D)
+        primary -> Color(0xFF4B5BD6)
+        else -> Color(0xFF1E2434)
+    }
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = Color(0xFFEEF1FA)),
+    ) {
+        Text(text, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun ChatDialog(onDismiss: () -> Unit, onSend: (String) -> Unit) {
+    var text by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sohbet mesajı") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = { Text("Mesaj") },
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            Button(
+                enabled = text.isNotEmpty(),
+                onClick = { onSend(text) },
+            ) { Text("Gönder") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } },
+    )
 }

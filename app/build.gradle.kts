@@ -99,6 +99,11 @@ dependencies {
     implementation(files("libs/lwjgl-3.4.1-natives-release.aar"))
     implementation(files("libs/SDL-release.aar"))
     implementation(files("libs/openal-soft-release.aar"))
+    // Alternative OpenGL renderers (selectable in Settings): Krypton NG-GL4ES,
+    // MobileGlues and the SimpleFPEWrapper plugin layer it relies on.
+    implementation(files("libs/NG-GL4ES-release.aar"))
+    implementation(files("libs/MobileGlues-release.aar"))
+    implementation(files("libs/SimpleFPEWrapper-release.aar"))
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

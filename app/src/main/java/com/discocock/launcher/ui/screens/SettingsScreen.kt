@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.discocock.launcher.DiscoApplication
+import com.discocock.launcher.engine.GameRenderers
 import com.discocock.launcher.ui.components.Eyebrow
 import com.discocock.launcher.ui.components.GlassButton
 import com.discocock.launcher.ui.components.GlassCard
@@ -62,6 +63,7 @@ fun SettingsScreen() {
     val defaultMemory by container.settings.defaultMemoryMb.collectAsState(initial = 2048)
     val jvmArgs by container.settings.extraJvmArgs.collectAsState(initial = "")
     val preferredRuntime by container.settings.preferredRuntime.collectAsState(initial = "")
+    val renderer by container.settings.renderer.collectAsState(initial = "gl4es")
     val runtimes by container.runtimes.runtimes.collectAsState()
 
     var launchButtonInput by remember { mutableStateOf(launchButtonHex) }
@@ -156,6 +158,25 @@ fun SettingsScreen() {
                     onClick = { scope.launch { container.settings.setPreferredRuntime(runtime.name) } },
                 )
             }
+
+            Spacer(Modifier.height(14.dp))
+            GlassDivider()
+            Spacer(Modifier.height(12.dp))
+            Text("Oyun Renderer'ı", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            GameRenderers.all.forEach { option ->
+                RuntimeOption(
+                    label = option.title,
+                    description = option.summary,
+                    selected = renderer == option.key,
+                    onClick = { scope.launch { container.settings.setRenderer(option.key) } },
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Bir sonraki oyun başlatmada uygulanır",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         // ---------------- Pil ----------------
@@ -266,7 +287,7 @@ fun SettingsScreen() {
             Eyebrow("Hakkında")
             Spacer(Modifier.height(8.dp))
             Text(
-                "Disco Launcher Mobile 0.2.0 — XMCL tabanlı Disco Launcher'ın Android portu. " +
+                "Disco Launcher Mobile 0.3.0 — XMCL tabanlı Disco Launcher'ın Android portu. " +
                     "Kotlin + Jetpack Compose ile yazıldı; telemetri yok, reklam yok.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

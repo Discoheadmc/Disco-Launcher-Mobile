@@ -53,9 +53,13 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
 - [x] `LD_LIBRARY_PATH` tuzağı: env değişkenine JRE lib dizinleri konmuyor (OpenJDK `RequiresSetenv` re-exec'i engellendi);
       linker yolu `android_update_LD_LIBRARY_PATH` ile veriliyor
 - [x] Paralel sürüm indirme (8 eşzamanlı, hash tekilleştirmeli, kaldığı yerden devam)
-- [ ] Dokunmatik kontroller (joystick, tuşlar), sanal klavye/fare, gamepad
-- [ ] Renderer seçimi (GL4ES / NGGL4ES / MobileGlues / Zink…) ve Ayarlar'dan yönetimi
-- [ ] Oyun içi menü (FPS, çıkış, ayarlar), Java 21 gerektiren sürümler için JRE 21 akışının doğrulanması
+- [x] **Dokunmatik kontroller + oyun içi HUD**: sanal joystick (W/A/S/D), aksiyon tuşları (Zıpla, Eğil, Kaz = sol tık,
+      Kullan = sağ tık, Env = E), **Dokunmatik: Fare ↔ Bakış** modları, sohbet diyaloğu (T + karakter olayları), FPS,
+      oyun menüsü (devam, kontrolleri gizle/göster, mod değiştir, sohbet, oyundan çık)
+- [x] **Renderer seçimi** (Ayarlar → Oyun Renderer'ı): GL4ES (varsayılan, A57'de ~55 FPS), Krypton (NG-GL4ES),
+      MobileGlues — son ikisi açılıyor ancak A57'de ~1-2 FPS (deneysel)
+- [ ] Gamepad (SDL) desteği ve fiziksel klavye olaylarının oyuna iletilmesi
+- [ ] Java 21 gerektiren sürümler (1.20.5+ / 26.x) için `jre-21` akışının cihazda doğrulanması
 - [ ] `targetSdk` yükseltmesi ve 16 KB sayfa hizalı native kütüphaneler
 
 ## ⏳ Aşama C — Masaüstü ile parite (0.4.x)
@@ -67,8 +71,8 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
 
 ## Bilinen sınırlar (0.3.0)
 
-- Oyun açılıyor ancak dokunmatik kontroller henüz yok (temel fare: dokun = sol tık, sürükle = imleç).
-- Renderer şimdilik sabit GL4ES (`opengles2`); diğerleri Ayarlar'a eklenecek.
+- Dokunmatik kontroller temel seviyede (sabit joystick + tuşlar); oyun içi düzenleyici/gamepad henüz yok.
+- Renderer'lar: GL4ES varsayılan ve akıcı; Krypton (NG-GL4ES) ve MobileGlues açılıyor ama bu cihazda yavaş.
 - 1.20.5+ / 26.x sürümleri Java 21 ister; gömülü `jre-21` paketi var, akış doğrulanacak.
 - `targetSdk` bilinçli olarak 28: JRE binary'lerinin `exec`'i ve eski davranışlar için; yükseltme ayrı iş.
 - JRE ve LWJGL bileşenleri APK'ya gömülüdür (APK ~132 MB); ileride isteğe bağlı indirmeye taşınabilir.

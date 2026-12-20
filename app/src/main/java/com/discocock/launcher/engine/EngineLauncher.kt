@@ -49,6 +49,7 @@ class EngineLauncher(
         home: File,
         screenWidth: Int,
         screenHeight: Int,
+        renderer: GameRenderer,
         log: (String) -> Unit,
     ) {
         val javaHome = jre.absolutePath
@@ -93,14 +94,11 @@ class EngineLauncher(
             "AWTSTUB_WIDTH" to screenWidth.toString(),
             "AWTSTUB_HEIGHT" to screenHeight.toString(),
             "ALSOFT_DRIVERS" to "opensl",
-            // GL4ES renderer (opengles2)
-            "POJAV_RENDERER" to "opengles2",
-            "LIBGL_ES" to "2",
-            "LIBGL_MIPMAP" to "3",
-            "LIBGL_NOERROR" to "1",
-            "LIBGL_NOINTOVLHACK" to "1",
-            "LIBGL_NORMALIZE" to "1",
+            // Selected OpenGL renderer wrapper (GL4ES / Krypton NG-GL4ES / MobileGlues)
+            "POJAV_RENDERER" to renderer.rendererId,
+            "SDL_OPENGL_LIBRARY" to renderer.library,
         )
+        env.putAll(renderer.env)
         // Dalvik bridges read by the native layer (flite/exit hooks attach back to ART).
         runCatching { env["DALVIK_JAVAVM"] = ZLBridge.getJavaVMPointer().toString() }
         runCatching { env["DALVIK_APPLICATION"] = ZLBridge.jObjectToString(context.applicationContext) }
@@ -137,7 +135,7 @@ class EngineLauncher(
             .filter { it.isFile && it.name.endsWith(".so") }
             .forEach { runCatching { ZLBridge.dlopen(it.absolutePath) } }
         ZLBridge.dlopen("$nativeLib/libopenal.so")
-        ZLBridge.dlopen("$nativeLib/libgl4es_114.so")
+        ZLBridge.dlopen("$nativeLib/${renderer.library}")
     }
 
     /**
@@ -184,6 +182,7 @@ class EngineLauncher(
      * of our setup enabled (level 1 = env only … level 5 = full setupNative).
      */
     fun probeStep(level: Int, javaVersion: Int = 17): Int {
+        val renderer = GameRenderers.fromKey("gl4es")
         val jre = assets.jreDir(javaVersion)
         val javaBin = File(jre, "bin/java").absolutePath
         val libjli = File(jre, "lib/libjli.so").absolutePath
@@ -211,13 +210,9 @@ class EngineLauncher(
                 "AWTSTUB_WIDTH" to "1280",
                 "AWTSTUB_HEIGHT" to "720",
                 "ALSOFT_DRIVERS" to "opensl",
-                "POJAV_RENDERER" to "opengles2",
-                "LIBGL_ES" to "2",
-                "LIBGL_MIPMAP" to "3",
-                "LIBGL_NOERROR" to "1",
-                "LIBGL_NOINTOVLHACK" to "1",
-                "LIBGL_NORMALIZE" to "1",
-            )
+                "POJAV_RENDERER" to renderer.rendererId,
+                "SDL_OPENGL_LIBRARY" to renderer.library,
+            ).apply { putAll(renderer.env) }
             runCatching { env["DALVIK_JAVAVM"] = ZLBridge.getJavaVMPointer().toString() }
             runCatching { env["DALVIK_APPLICATION"] = ZLBridge.jObjectToString(context.applicationContext) }
             for ((key, value) in env) runCatching { Os.setenv(key, value, true) }
@@ -247,7 +242,7 @@ class EngineLauncher(
         }
         if (level >= 5) {
             ZLBridge.dlopen("$nativeLib/libopenal.so")
-            ZLBridge.dlopen("$nativeLib/libgl4es_114.so")
+            ZLBridge.dlopen("$nativeLib/${renderer.library}")
         }
 
         android.util.Log.i("DiscoProbe", "level=$level calling launchJVM")
@@ -282,7 +277,7 @@ class EngineLauncher(
      */
     fun probe(javaVersion: Int = 17, log: (String) -> Unit = {}): Int {
         val jre = assets.jreDir(javaVersion)
-        setupNative(jre, scratchHome(), 1280, 720, log)
+        setupNative(jre, scratchHome(), 1280, 720, GameRenderers.fromKey("gl4es"), log)
         val args = arrayOf(File(jre, "bin/java").absolutePath, "-version")
         android.util.Log.i("DiscoEngine", "probe: calling VMLauncher.launchJVM(${args.joinToString(" ")})")
         val code = VMLauncher.launchJVM(args)
@@ -306,6 +301,7 @@ class EngineLauncher(
         screenHeight: Int,
         extraJvmArgs: List<String>,
         log: (String) -> Unit = {},
+        renderer: GameRenderer = GameRenderers.fromKey("gl4es"),
     ): Int {
         val jre = assets.jreDir(javaVersion)
         val javaHome = jre.absolutePath
@@ -317,7 +313,7 @@ class EngineLauncher(
         val versionDir = File(paths.versionsDir, instance.versionId)
         val clientJar = File(versionDir, "${instance.versionId}.jar")
 
-        setupNative(jre, instanceDir, screenWidth, screenHeight, log)
+        setupNative(jre, instanceDir, screenWidth, screenHeight, renderer, log)
 
         // ---------------------------------------------------------------- arguments
         val lwjglJars = assets.lwjglDir.listFiles { f -> f.isFile && f.name.endsWith(".jar") }
@@ -375,7 +371,7 @@ class EngineLauncher(
             "-Dglfwstub.windowHeight=$screenHeight",
             "-Dglfwstub.initEgl=false",
             "-Dorg.lwjgl.librarypath=$lwjglNatives",
-            "-Dorg.lwjgl.opengl.libname=libgl4es_114.so",
+            "-Dorg.lwjgl.opengl.libname=${renderer.library}",
             "-Dorg.lwjgl.openal.libname=$nativeLib/libopenal.so",
             "-Dorg.lwjgl.freetype.libname=$lwjglNatives/libfreetype.so",
             "-Dorg.lwjgl.spvc.libname=spirv-cross-c-shared",

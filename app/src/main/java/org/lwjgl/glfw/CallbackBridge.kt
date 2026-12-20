@@ -62,6 +62,10 @@ object CallbackBridge {
     @JvmStatic
     fun notifyLauncher(type: Int, action: IntArray?): Boolean = listener?.notifyLauncher(type, action) ?: false
 
+    // Implemented in egl_bridge.c of libpojavexec (exported as
+    // Java_org_lwjgl_glfw_CallbackBridge_getCurrentFps): current frame rate of the game window.
+    @Keep @JvmStatic external fun getCurrentFps(): Int
+
     // Input entry points registered by the native runtime (input_bridge_v3.c
     // `noncritical_fcns`). The game's LWJGL-Android CallbackBridge drives them.
     @Keep @JvmStatic external fun nativeSetUseInputStackQueue(useStackQueue: Boolean)

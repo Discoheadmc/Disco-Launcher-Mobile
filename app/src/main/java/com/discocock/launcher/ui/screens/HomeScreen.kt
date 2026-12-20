@@ -982,5 +982,5 @@ private suspend fun launchHomeInstance(
         onError("Kurulum bilgisi bulunamadı — sürümü yeniden kur.")
         return
     }
-    context.startActivity(GameActivity.intent(context, instance.id))
+    context.startActivity(GameActivity.createIntent(context, instance.id))
 }
