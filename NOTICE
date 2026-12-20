@@ -1,0 +1,36 @@
+Disco Launcher Mobile
+Copyright (C) 2026 Discoheadmc
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+===============================================================================
+Third-party attribution
+===============================================================================
+
+The Android game runtime planned for this launcher (JNI JVM launcher, LWJGL
+Android bridge, input/EGL bridges, renderer plugins) is derived from:
+
+  * Zalith Launcher 2 — Copyright (C) 2025-2026 MovTery and contributors
+    https://github.com/ZalithLauncher/ZalithLauncher2
+    Licensed under GNU GPL-3.0.
+
+  * PojavLauncher — Copyright (C) PojavLauncherTeam and contributors
+    https://github.com/PojavLauncherTeam/PojavLauncher
+    Licensed under GNU GPL-3.0.
+
+  * LWJGL (Lightweight Java Game Library) — https://www.lwjgl.org
+    BSD-3-Clause.
+
+Android OpenJDK builds used as Java runtimes are produced by
+PojavLauncherTeam/android-openjdk-build-multiarch (GPL-2.0 with Classpath
+Exception).
+
+Minecraft is a trademark of Mojang Synergies AB / Microsoft. This project is
+not affiliated with or endorsed by Mojang or Microsoft.

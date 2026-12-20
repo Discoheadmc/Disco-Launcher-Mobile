@@ -94,7 +94,12 @@ class InstancesRepository(private val context: Context, private val paths: Launc
 
     fun instanceDir(instance: Instance): File = File(paths.root, instance.id)
 
-    /** True when the vanilla client jar for this instance's version exists. */
-    fun isInstalled(instance: Instance): Boolean =
-        File(paths.versionsDir, instance.versionId + "/" + instance.versionId + ".jar").exists()
+    /**
+     * True only when the install finished (the manifest marker is written last),
+     * so a version cancelled halfway is never treated as installed.
+     */
+    fun isInstalled(instance: Instance): Boolean {
+        val dir = File(paths.versionsDir, instance.versionId)
+        return File(dir, "disco-version.json").exists() && File(dir, instance.versionId + ".jar").exists()
+    }
 }

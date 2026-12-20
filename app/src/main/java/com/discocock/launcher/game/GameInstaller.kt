@@ -62,12 +62,16 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
             val versionDir = File(paths.versionsDir, versionId)
 
             // 1. Client jar
-            val clientUrl = versionJson["downloads"]?.jsonObject?.get("client")
-                ?.jsonObject?.get("url")?.jsonPrimitive?.content
+            val clientDownload = versionJson["downloads"]?.jsonObject?.get("client")?.jsonObject
+            val clientUrl = clientDownload?.get("url")?.jsonPrimitive?.content
                 ?: throw IOException("Sürüm JSON'unda client jar bağlantısı yok")
+            val clientSize = clientDownload?.get("size")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
             val clientJar = File(versionDir, "$versionId.jar")
-            NetFiles.download(clientUrl, clientJar) { _, _ ->
-                _progress.value = Progress.Working("Client jar indiriliyor", 1, 3)
+            _progress.value = Progress.Working("Client jar", 1, 3)
+            if (!(clientJar.exists() && clientSize > 0L && clientJar.length() == clientSize)) {
+                NetFiles.download(clientUrl, clientJar) { _, _ ->
+                    _progress.value = Progress.Working("Client jar indiriliyor", 1, 3)
+                }
             }
 
             // 2. Libraries (artifact jars only; natives land with the runtime milestone)
@@ -82,7 +86,8 @@ class GameInstaller(private val paths: LauncherPaths, private val mojang: Mojang
                 val libPath = artifact?.get("path")?.jsonPrimitive?.content
                 if (libUrl.isNullOrBlank() || libPath.isNullOrBlank()) continue
                 val dest = File(paths.librariesDir, libPath)
-                if (dest.exists() && dest.length() > 0L) continue
+                val libSize = artifact["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+                if (dest.exists() && dest.length() > 0L && (libSize == 0L || dest.length() == libSize)) continue
                 NetFiles.download(libUrl, dest)
             }
 

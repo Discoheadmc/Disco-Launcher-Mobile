@@ -1,7 +1,10 @@
 package com.discocock.launcher.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,20 +16,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,25 +33,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.game.GameInstaller
 import com.discocock.launcher.net.ManifestVersion
+import com.discocock.launcher.ui.components.GlassChip
+import com.discocock.launcher.ui.components.GlassShapeSmall
+import com.discocock.launcher.ui.components.glass
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun VersionsScreen(onBack: () -> Unit) {
+fun VersionsScreen() {
     val context = LocalContext.current
     val container = (context.applicationContext as DiscoApplication).container
 
-    val progress by container.installer.progress.collectAsState()
+    val installProgress by container.installer.progress.collectAsState()
     val activeDownloads by container.downloads.active.collectAsState()
+
     var versions by remember { mutableStateOf<List<ManifestVersion>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var showSnapshots by remember { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("release") }
 
     LaunchedEffect(Unit) {
         loading = true
@@ -64,111 +66,121 @@ fun VersionsScreen(onBack: () -> Unit) {
         loading = false
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Sürüm İndir") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                AssistChip(
-                    onClick = { showSnapshots = !showSnapshots },
-                    label = { Text(if (showSnapshots) "Snapshot: açık" else "Snapshot: kapalı") },
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-
-            val p = progress
-            if (p is GameInstaller.Progress.Working) {
-                LinearProgressIndicator(
-                    progress = {
-                        if (p.total <= 0) 0f else p.current.toFloat() / p.total.toFloat()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text("${p.stage} — ${p.current}/${p.total}", style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
-            } else if (p is GameInstaller.Progress.Done) {
-                Text(p.message, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
-            }
-
+    Column(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp)
+            .padding(top = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassChip("Kararlı", selected = filter == "release", onClick = { filter = "release" })
+            GlassChip("Snapshot", selected = filter == "snapshot", onClick = { filter = "snapshot" })
+            GlassChip("Tümü", selected = filter == "all", onClick = { filter = "all" })
+            Spacer(Modifier.weight(1f))
             if (loading) {
-                Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Text("Manifest yükleniyor…")
-                }
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(6.dp))
             }
-            error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
+            Text(
+                "${versions.size} sürüm · tek dokunuşla arka planda iner",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
 
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f),
+        if (installProgress is GameInstaller.Progress.Working) {
+            val p = installProgress as GameInstaller.Progress.Working
+            LinearProgressIndicator(
+                progress = { if (p.total <= 0) 0f else p.current.toFloat() / p.total.toFloat() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Sürüm — ${p.stage} — ${p.current}/${p.total}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+        }
+        error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+        }
+
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            val visible = versions
+                .filter { filter == "all" || it.type == filter }
+                .take(300)
+            items(visible, key = { it.id }) { version ->
+                val activeDl = activeDownloads.any { it.id == "version:${version.id}" }
+                VersionRow(
+                    version = version,
+                    downloading = activeDl,
+                    onClick = {
+                        if (!activeDl) container.downloads.installVersion(version.id, version.url)
+                    },
+                )
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun VersionRow(version: ManifestVersion, downloading: Boolean, onClick: () -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(GlassShapeSmall)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    version.id,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(8.dp))
+                GlassChip(
+                    if (version.type == "snapshot") "Snapshot" else "Kararlı",
+                    selected = version.type != "snapshot",
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                "Yayın: ${version.releaseTime.take(10)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (downloading) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "İniyor…",
+                style = MaterialTheme.typography.labelMedium,
+                color = accent,
+            )
+        } else {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, accent.copy(alpha = 0.5f), CircleShape)
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
             ) {
-                val visible = versions
-                    .filter { showSnapshots || it.type == "release" }
-                    .take(200)
-                items(visible, key = { it.id }) { version ->
-                    val activeDl = activeDownloads.any { it.id == "version:${version.id}" }
-                    Card(
-                        modifier = Modifier.fillMaxWidth().clickable(
-                            onClick = {
-                                if (!activeDl) {
-                                    // Arka planda iner; bu ekrandan çıkıp başka şey
-                                    // yapabilirsin, ana ekrandan durdurabilirsin.
-                                    container.downloads.installVersion(version.id, version.url)
-                                }
-                            },
-                        ),
-                    ) {
-                        Row(
-                            Modifier.padding(12.dp).fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(version.id, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    version.type + " · " + version.releaseTime.take(10),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (activeDl) {
-                                Text(
-                                    "İniyor…",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            } else {
-                                Icon(
-                                    Icons.Filled.Download,
-                                    contentDescription = "İndir",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    }
-                }
+                Icon(Icons.Rounded.Download, contentDescription = "İndir", tint = accent, modifier = Modifier.size(19.dp))
             }
         }
     }

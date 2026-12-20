@@ -1,27 +1,29 @@
 package com.discocock.launcher.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,22 +36,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.game.RUNTIME_CATALOG
 import com.discocock.launcher.game.RuntimeCatalogEntry
 import com.discocock.launcher.game.RuntimeManager
+import com.discocock.launcher.ui.components.GlassButton
+import com.discocock.launcher.ui.components.GlassCard
+import com.discocock.launcher.ui.components.GlassChip
+import com.discocock.launcher.ui.components.GlassShapeSmall
+import com.discocock.launcher.ui.components.GradientButton
+import com.discocock.launcher.ui.components.SectionTitle
 import kotlinx.coroutines.launch
 
-/**
- * Java runtime manager: downloads and extracts JRE packages (.zip/.tar.xz).
- * Default catalog points at PojavLauncherTeam's openjdk builds for Android;
- * any custom URL works too.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RuntimeScreen(onBack: () -> Unit) {
+fun RuntimeScreen() {
     val context = LocalContext.current
     val container = (context.applicationContext as DiscoApplication).container
     val scope = rememberCoroutineScope()
@@ -58,38 +60,41 @@ fun RuntimeScreen(onBack: () -> Unit) {
     val rtProgress by container.runtimes.progress.collectAsState()
     val activeDownloads by container.downloads.active.collectAsState()
     var showCustomDialog by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
 
-    Scaffold(
-        topBar = {
-            androidx.compose.material3.TopAppBar(
-                title = { Text("Java Runtime") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-        ) {
-            Text(
-                "Oyunu başlatmak için bir JRE paketi gerekir. Aşağıdaki hazır girişler " +
-                    "PojavLauncherTeam'in Android openjdk derlemelerini indirir; kendi bağlantını da ekleyebilirsin.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(10.dp))
-            TextButton(onClick = { showCustomDialog = true }) { Text("+ Özel URL ile kur") }
-            Spacer(Modifier.height(4.dp))
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        GlassCard(Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Memory, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Java Runtime", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Oyunu başlatmak için bir JRE gerekir. Katalogdaki paketler PojavLauncherTeam'in " +
+                            "Android openjdk derlemeleridir; instance oluşturunca cihazına uygun olan otomatik iner.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                GlassButton(
+                    text = "Özel URL",
+                    icon = Icons.Rounded.Add,
+                    onClick = { showCustomDialog = true },
+                    height = 42.dp,
+                )
+            }
+        }
 
-            when (val rp = rtProgress) {
-                is RuntimeManager.RuntimeProgress.Working -> {
+        when (val rp = rtProgress) {
+            is RuntimeManager.RuntimeProgress.Working -> {
+                GlassCard(Modifier.fillMaxWidth(), shape = GlassShapeSmall, contentPadding = PaddingValues(16.dp)) {
                     if (rp.total > 0) {
                         LinearProgressIndicator(
                             progress = { rp.downloaded.toFloat() / rp.total.toFloat() },
@@ -98,81 +103,92 @@ fun RuntimeScreen(onBack: () -> Unit) {
                     } else {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         "Runtime — ${rp.stage} — ${rp.downloaded / (1024 * 1024)}/${rp.total / (1024 * 1024)} MB",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(8.dp))
                 }
-                is RuntimeManager.RuntimeProgress.Failed -> {
-                    Text(rp.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(8.dp))
-                }
-                is RuntimeManager.RuntimeProgress.Done -> {
-                    Text(rp.message, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(8.dp))
-                }
-                else -> Unit
             }
-            error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
+            is RuntimeManager.RuntimeProgress.Failed -> {
+                GlassCard(Modifier.fillMaxWidth(), shape = GlassShapeSmall, contentPadding = PaddingValues(16.dp)) {
+                    Text(
+                        "Runtime hatası: ${rp.message}",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
+            else -> Unit
+        }
 
-            Text("Kurulu runtime'lar", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(runtimes, key = { it.name }) { runtime ->
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(runtime.name, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    (if (runtime.version.isBlank()) "Java" else runtime.version) +
-                                        " · " + runtime.javaBinary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(onClick = { scope.launch { container.runtimes.remove(runtime.name) } }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
-                            }
+        SectionTitle("Kurulu runtime'lar")
+        if (runtimes.isEmpty()) {
+            GlassCard(Modifier.fillMaxWidth().height(92.dp), shape = GlassShapeSmall, contentPadding = PaddingValues(16.dp)) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                    Text(
+                        "Henüz kurulu runtime yok — katalogdan kur ya da instance oluştur.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        } else {
+            runtimes.forEach { runtime ->
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = GlassShapeSmall,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(runtime.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                (if (runtime.version.isBlank()) "Java" else runtime.version) + " · " + runtime.javaBinary,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        GlassChip("Hazır", selected = true)
+                        IconButton(onClick = { scope.launch { container.runtimes.remove(runtime.name) } }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(16.dp))
-            Text("Hazır katalog", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(RUNTIME_CATALOG, key = { it.name }) { entry ->
-                    val downloading = activeDownloads.any { it.id == "runtime:${entry.name}" || it.id == "runtime:auto" }
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.name, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    entry.version,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            when {
-                                downloading -> TextButton(
-                                    onClick = { container.downloads.cancelAll() },
-                                ) { Text("Durdur") }
-                                runtimes.none { it.name == entry.name } -> TextButton(
-                                    onClick = { container.downloads.installRuntime(entry) },
-                                ) { Text("Kur") }
-                                else -> Text(
-                                    "Kurulu",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+        }
+
+        SectionTitle("Hazır katalog")
+        RUNTIME_CATALOG.forEach { entry ->
+            val downloading = activeDownloads.any { it.id == "runtime:${entry.name}" || it.id == "runtime:auto" }
+            val installed = runtimes.any { it.name == entry.name }
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = GlassShapeSmall,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(entry.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            entry.version,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    when {
+                        downloading -> GlassButton(
+                            text = "Durdur",
+                            onClick = { container.downloads.cancel("runtime:${entry.name}") },
+                            height = 38.dp,
+                        )
+                        installed -> GlassChip("Kurulu", selected = true)
+                        else -> GradientButton(
+                            text = "Kur",
+                            onClick = { container.downloads.installRuntime(entry) },
+                            height = 38.dp,
+                        )
                     }
                 }
             }
@@ -221,7 +237,8 @@ private fun CustomRuntimeDialog(onDismiss: () -> Unit, onInstall: (RuntimeCatalo
             }
         },
         confirmButton = {
-            TextButton(
+            GradientButton(
+                text = "İndir",
                 enabled = name.isNotBlank() && url.isNotBlank(),
                 onClick = {
                     onInstall(
@@ -232,9 +249,8 @@ private fun CustomRuntimeDialog(onDismiss: () -> Unit, onInstall: (RuntimeCatalo
                         ),
                     )
                 },
-            ) { Text("İndir") }
+            )
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } },
     )
 }
-

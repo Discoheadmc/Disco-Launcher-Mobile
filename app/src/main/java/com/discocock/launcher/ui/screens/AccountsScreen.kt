@@ -2,7 +2,9 @@ package com.discocock.launcher.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,22 +13,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,10 +38,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.discocock.launcher.DiscoApplication
+import com.discocock.launcher.data.Account
 import com.discocock.launcher.net.DevicePollResult
+import com.discocock.launcher.ui.AccountAvatar
+import com.discocock.launcher.ui.components.GlassButton
+import com.discocock.launcher.ui.components.GlassCard
+import com.discocock.launcher.ui.components.GlassChip
+import com.discocock.launcher.ui.components.GlassShapeSmall
+import com.discocock.launcher.ui.components.GradientButton
 import kotlinx.coroutines.launch
 
 @Composable
@@ -60,71 +65,66 @@ fun AccountsScreen() {
     var showMicrosoftDialog by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    Scaffold(
-        floatingActionButton = {
-            Column(horizontalAlignment = Alignment.End) {
-                ExtendedFloatingActionButton(
-                    onClick = { showOfflineDialog = true },
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("Çevrimdışı") },
-                    modifier = Modifier.padding(bottom = 10.dp),
-                )
-                ExtendedFloatingActionButton(
-                    onClick = {
-                        if (clientId.isBlank()) {
-                            error = "Microsoft girişi için Ayarlar'da bir client_id gir (ücretsiz Azure uygulaması)."
-                        } else {
-                            showMicrosoftDialog = true
-                        }
-                    },
-                    icon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                    text = { Text("Microsoft") },
-                )
-            }
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Text("Hesaplar", style = MaterialTheme.typography.headlineSmall)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            GradientButton(
+                text = "Çevrimdışı Hesap",
+                icon = Icons.Rounded.Add,
+                onClick = { error = null; showOfflineDialog = true },
+            )
+            GlassButton(
+                text = "Microsoft ile Giriş",
+                icon = Icons.Rounded.Person,
+                onClick = {
+                    if (clientId.isBlank()) {
+                        error = "Microsoft girişi için Ayarlar'da bir client_id gir (ücretsiz Azure uygulaması)."
+                    } else {
+                        error = null
+                        showMicrosoftDialog = true
+                    }
+                },
+            )
+            Spacer(Modifier.weight(1f))
             Text(
-                "Microsoft + çevrimdışı — masaüstü Disco Launcher gibi",
-                style = MaterialTheme.typography.bodySmall,
+                "Bağlı: ${accounts.size}",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(12.dp))
-            error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
-            }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(accounts, key = { it.id }) { account ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { scope.launch { container.accounts.setActive(account.id) } },
-                    ) {
-                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(account.username, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    (if (account.type == "microsoft") "Microsoft" else "Çevrimdışı") +
-                                        if (account.id == activeId) " · aktif" else "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            IconButton(onClick = { scope.launch { container.accounts.remove(account.id) } }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
-                            }
-                        }
+        }
+
+        error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+
+        if (accounts.isEmpty()) {
+            GlassCard(Modifier.fillMaxWidth().height(170.dp), contentPadding = PaddingValues(20.dp)) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Hesap yok", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Çevrimdışı bir hesap ekle ya da Microsoft ile giriş yap.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
+            }
+        } else {
+            accounts.forEach { account ->
+                AccountCard(
+                    account = account,
+                    active = account.id == activeId,
+                    onSelect = { scope.launch { container.accounts.setActive(account.id) } },
+                    onDelete = { scope.launch { container.accounts.remove(account.id) } },
+                )
             }
         }
     }
@@ -147,9 +147,41 @@ fun AccountsScreen() {
     }
 
     if (showMicrosoftDialog) {
-        MicrosoftLoginDialog(
-            onDismiss = { showMicrosoftDialog = false },
-        )
+        MicrosoftLoginDialog(onDismiss = { showMicrosoftDialog = false })
+    }
+}
+
+@Composable
+private fun AccountCard(account: Account, active: Boolean, onSelect: () -> Unit, onDelete: () -> Unit) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = GlassShapeSmall,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        onClick = onSelect,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AccountAvatar(account, size = 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    account.username,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (account.type == Account.TYPE_MICROSOFT) "Microsoft hesabı" else "Çevrimdışı hesap",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (active) {
+                GlassChip("Aktif", selected = true)
+                Spacer(Modifier.width(6.dp))
+            }
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Rounded.Delete, contentDescription = "Sil", tint = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 
@@ -168,7 +200,7 @@ private fun OfflineAccountDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit)
             )
         },
         confirmButton = {
-            Button(enabled = name.isNotBlank(), onClick = { onAdd(name) }) { Text("Ekle") }
+            GradientButton(text = "Ekle", enabled = name.isNotBlank(), onClick = { onAdd(name) })
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("İptal") } },
     )
@@ -178,7 +210,6 @@ private fun OfflineAccountDialog(onDismiss: () -> Unit, onAdd: (String) -> Unit)
 private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val container = (context.applicationContext as DiscoApplication).container
-    val scope = rememberCoroutineScope()
     val clientId by container.settings.microsoftClientId.collectAsState(initial = "")
 
     var userCode by remember { mutableStateOf<String?>(null) }
@@ -189,7 +220,6 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
     var done by remember { mutableStateOf(false) }
     var polling by remember { mutableStateOf(false) }
 
-    // Start the device-code flow once, when the dialog opens.
     LaunchedEffect(Unit) {
         try {
             val start = container.microsoftAuth.startDeviceCode(clientId)
@@ -202,7 +232,6 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
         }
     }
 
-    // Poll while active.
     LaunchedEffect(polling, deviceCode) {
         val code = deviceCode ?: return@LaunchedEffect
         if (!polling) return@LaunchedEffect
@@ -253,7 +282,7 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Text("2. Bu kodu girin:")
+                    Text("2. Bu kodu gir:")
                     Text(userCode ?: "", style = MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(8.dp))
                     if (waiting) {

@@ -1,5 +1,7 @@
 package com.discocock.launcher.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,20 +19,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,8 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,15 +55,19 @@ import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.game.MrpackInstaller
 import com.discocock.launcher.net.ModrinthProject
 import com.discocock.launcher.net.ModrinthVersion
+import com.discocock.launcher.ui.components.GlassCard
+import com.discocock.launcher.ui.components.GlassChip
+import com.discocock.launcher.ui.components.GlassShapeSmall
+import com.discocock.launcher.ui.components.GradientButton
+import com.discocock.launcher.ui.components.OnAccent
 import com.discocock.launcher.util.NetFiles
 import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Modpack store — Modrinth public API (no key needed), discovery list with
- * project icons, badges and background installs like the desktop store.
+ * Download store — Modrinth public API (no key needed): popular modpacks on
+ * open, search, icons and background installs.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StoreScreen() {
     val context = LocalContext.current
@@ -71,18 +76,15 @@ fun StoreScreen() {
 
     val instances by container.instances.instances.collectAsState()
     val mrpackProgress by container.mrpackInstaller.progress.collectAsState()
-    val activeDownloads by container.downloads.active.collectAsState()
 
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<ModrinthProject>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var resultCount by remember { mutableStateOf(0) }
 
     var selectedProject by remember { mutableStateOf<ModrinthProject?>(null) }
     var projectVersions by remember { mutableStateOf<List<ModrinthVersion>>(emptyList()) }
     var versionsLoading by remember { mutableStateOf(false) }
-
     var installTarget by remember { mutableStateOf<ModrinthVersion?>(null) }
 
     fun search(q: String) {
@@ -91,7 +93,6 @@ fun StoreScreen() {
             error = null
             val result = runCatching { container.modrinth.searchModpacks(q) }
             results = result.getOrDefault(emptyList())
-            resultCount = results.size
             error = result.exceptionOrNull()?.message
             loading = false
         }
@@ -103,42 +104,44 @@ fun StoreScreen() {
     Column(
         Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 24.dp)
+            .padding(top = 8.dp),
     ) {
-        Text("Mağaza", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            "Modrinth mod paketleri — anahtar gerekmez, telemetri yok",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(12.dp))
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text("Mod paketi ara") },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = ""; search("") }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Temizle")
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Mod paketi ara…") },
+                singleLine = true,
+                shape = GlassShapeSmall,
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = ""; search("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Temizle")
+                        }
                     }
-                }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { search(query) }),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(4.dp))
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { search(query) }),
+                modifier = Modifier.weight(1f),
+            )
+            GradientButton(
+                text = "Ara",
+                icon = Icons.Rounded.Search,
+                onClick = { search(query) },
+                enabled = !loading,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (loading) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
                 Text("Aranıyor…", style = MaterialTheme.typography.bodySmall)
-            } else if (resultCount > 0 && error == null) {
+            } else if (error == null && results.isNotEmpty()) {
                 Text(
-                    "$resultCount sonuç" + (if (query.isBlank()) " · popüler" else " · \"$query\""),
+                    "${results.size} sonuç" + (if (query.isBlank()) " · popüler mod paketleri" else " · \"$query\""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -153,9 +156,11 @@ fun StoreScreen() {
                     progress = { if (mp.total <= 0) 0f else mp.current.toFloat() / mp.total },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Spacer(Modifier.height(4.dp))
                 Text(
                     "Mod paketi — ${mp.stage} ${mp.current}/${mp.total}",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
             }
@@ -174,7 +179,10 @@ fun StoreScreen() {
             Spacer(Modifier.height(8.dp))
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
             items(results, key = { it.id }) { project ->
                 ProjectCard(
                     project = project,
@@ -189,6 +197,7 @@ fun StoreScreen() {
                     },
                 )
             }
+            item { Spacer(Modifier.height(16.dp)) }
         }
     }
 
@@ -199,12 +208,7 @@ fun StoreScreen() {
             text = {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        AsyncImage(
-                            model = project.iconUrl,
-                            contentDescription = project.title,
-                            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
-                            contentScale = ContentScale.Crop,
-                        )
+                        ProjectIcon(project.iconUrl, project.title, 48.dp)
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(project.slug, style = MaterialTheme.typography.bodySmall)
@@ -230,9 +234,7 @@ fun StoreScreen() {
                             val primaryFile = version.files.firstOrNull { it.primary }
                                 ?: version.files.firstOrNull()
                             Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp),
+                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -243,16 +245,19 @@ fun StoreScreen() {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                TextButton(
-                                    enabled = primaryFile != null && instances.isNotEmpty(),
-                                    onClick = { installTarget = version },
-                                ) { Text("Kur") }
+                                GlassChip(
+                                    "Kur",
+                                    selected = primaryFile != null && instances.isNotEmpty(),
+                                    onClick = {
+                                        if (primaryFile != null && instances.isNotEmpty()) installTarget = version
+                                    },
+                                )
                             }
                         }
                     }
                     if (instances.isEmpty()) {
                         Text(
-                            "Önce Ana Ekranda bir instance oluştur.",
+                            "Önce Ana Sayfada bir instance oluştur.",
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -275,63 +280,128 @@ fun StoreScreen() {
                         Text("Instance yok.", color = MaterialTheme.colorScheme.error)
                     }
                     instances.forEach { instance ->
-                        TextButton(onClick = {
-                            val file = version.files.firstOrNull { it.primary }
-                                ?: version.files.firstOrNull()
-                            if (file != null) {
-                                installTarget = null
-                                selectedProject = null
-                                scope.launch {
-                                    try {
-                                        val dest = File(
-                                            File(container.instances.instanceDir(instance), "modpacks"),
-                                            file.filename,
-                                        )
-                                        NetFiles.download(file.url, dest)
-                                        // Kurulum arka planda sürer; Mağaza'ndan ayrılsan da devam eder
-                                        container.downloads.installModpack(dest, container.instances.instanceDir(instance), instance.name)
-                                    } catch (e: Exception) {
-                                        error = "İndirme hatası: ${e.message}"
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            shape = GlassShapeSmall,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                horizontal = 14.dp, vertical = 12.dp,
+                            ),
+                            onClick = {
+                                val file = version.files.firstOrNull { it.primary }
+                                    ?: version.files.firstOrNull()
+                                if (file != null) {
+                                    installTarget = null
+                                    selectedProject = null
+                                    scope.launch {
+                                        try {
+                                            val dest = File(
+                                                File(container.instances.instanceDir(instance), "modpacks"),
+                                                file.filename,
+                                            )
+                                            NetFiles.download(file.url, dest)
+                                            // Kurulum arka planda sürer; ekrandan ayrılsan da devam eder
+                                            container.downloads.installModpack(
+                                                dest,
+                                                container.instances.instanceDir(instance),
+                                                instance.name,
+                                            )
+                                        } catch (e: Exception) {
+                                            error = "İndirme hatası: ${e.message}"
+                                        }
                                     }
                                 }
+                            },
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary),
+                                            ),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        instance.name.firstOrNull()?.uppercase() ?: "M",
+                                        color = OnAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                                Spacer(Modifier.width(10.dp))
+                                Column {
+                                    Text(instance.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Minecraft ${instance.versionId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
-                        }) {
-                            Text("${instance.name} (${instance.versionId})")
                         }
                     }
                 }
             },
-            confirmButton = {},
-            dismissButton = {
+            confirmButton = {
                 TextButton(onClick = { installTarget = null }) { Text("İptal") }
             },
         )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProjectIcon(iconUrl: String, title: String, size: androidx.compose.ui.unit.Dp) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(accent.copy(alpha = 0.55f), MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                ),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (iconUrl.isNotBlank()) {
+            AsyncImage(
+                model = iconUrl,
+                contentDescription = title,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Text(
+                title.firstOrNull()?.uppercase() ?: "M",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+            )
+        }
+    }
+}
+
 @Composable
 private fun ProjectCard(project: ModrinthProject, onClick: () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
+    GlassCard(
         modifier = Modifier.fillMaxWidth(),
         onClick = onClick,
+        shape = GlassShapeSmall,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
     ) {
         Row(
-            Modifier.padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncImage(
-                model = project.iconUrl,
-                contentDescription = project.title,
-                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)),
-                contentScale = ContentScale.Crop,
-            )
+            ProjectIcon(project.iconUrl, project.title, 58.dp)
             Column(Modifier.weight(1f)) {
                 Text(
                     project.title,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -342,26 +412,17 @@ private fun ProjectCard(project: ModrinthProject, onClick: () -> Unit) {
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(6.dp),
-                    ) {
-                        Text(
-                            "MOD PACK",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
+                    GlassChip("Mod Paketi", selected = true)
                     Spacer(Modifier.width(8.dp))
                     Icon(
-                        Icons.Filled.Download,
+                        Icons.Rounded.Download,
                         contentDescription = null,
-                        modifier = Modifier.size(12.dp),
+                        modifier = Modifier.size(13.dp),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Spacer(Modifier.width(3.dp))
                     Text(
                         formatCount(project.downloads),
                         style = MaterialTheme.typography.labelSmall,

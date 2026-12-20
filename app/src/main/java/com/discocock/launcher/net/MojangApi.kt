@@ -23,11 +23,22 @@ class MojangApi {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    suspend fun versionManifest(): List<ManifestVersion> = withContext(Dispatchers.IO) {
+    @Volatile
+    private var cachedManifest: Pair<Long, List<ManifestVersion>>? = null
+
+    /**
+     * The version manifest changes rarely; cache it for 10 minutes so screens
+     * and dialogs don't refetch it every time one opens.
+     */
+    suspend fun versionManifest(force: Boolean = false): List<ManifestVersion> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        cachedManifest?.let { (at, list) ->
+            if (!force && now - at < MANIFEST_TTL_MS) return@withContext list
+        }
         val body = get("https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")
         val root = json.parseToJsonElement(body).jsonObject
         val versions = root["versions"]?.jsonArray ?: JsonArray(emptyList())
-        versions.mapNotNull { element ->
+        val parsed = versions.mapNotNull { element ->
             val obj = element.jsonObject
             val id = obj["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
             ManifestVersion(
@@ -37,6 +48,8 @@ class MojangApi {
                 releaseTime = obj["releaseTime"]?.jsonPrimitive?.content ?: "",
             )
         }
+        cachedManifest = now to parsed
+        parsed
     }
 
     suspend fun versionJson(versionUrl: String): JsonObject = withContext(Dispatchers.IO) {
@@ -49,5 +62,9 @@ class MojangApi {
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
             return response.body?.string() ?: throw IOException("Boş yanıt: $url")
         }
+    }
+
+    companion object {
+        private const val MANIFEST_TTL_MS = 10 * 60 * 1000L
     }
 }

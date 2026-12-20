@@ -1,63 +1,65 @@
 # ROADMAP — Disco Launcher Mobile
 
-Açık konuşmalı yol haritası. Her aşamanın neyi doğruladığı ve neyin
-eksik olduğu aşağıda.
+Açık konuşmalı yol haritası. Her aşamanın neyi doğruladığı ve neyin eksik
+olduğu aşağıda.
 
-## ✅ Aşama 0 — İskelet ve yönetim (0.1.0, mevcut)
+## ✅ Aşama 0 — İskelet ve yönetim (0.1.0)
 
-- [x] Kotlin + Jetpack Compose uygulaması, Prism-minimal koyu tema,
-      8 vurgu rengi, özel Başlat butonu rengi
+- [x] Kotlin + Jetpack Compose uygulaması, Prism-minimal koyu tema, 8 vurgu rengi
 - [x] Çevrimdışı hesaplar (vanilla uyumlu offline UUID)
 - [x] Microsoft hesapları: device code → XBL → XSTS → Minecraft profile
 - [x] Vanilla kurulum: client jar, kütüphaneler (rule filtreli), asset index + nesneler
 - [x] Instance yönetimi, sunucu adresi/RAM ayarları
 - [x] Modrinth mağaza: arama + .mrpack kurulumu (downloads + overrides)
-- [x] Runtime yönetici: .zip/.tar.xz JRE paketleri (Pojav openjdk kataloğu)
-- [x] JVM komut zinciri (classpath/-Xmx/assets/account) + process başlatma
+- [x] Runtime yönetici: .zip/.tar.xz JRE paketleri (Pojav openjdk kataloğu, `bin/java`)
+- [x] JVM komut zinciri + process başlatma + canlı günlük
+- [x] Arka plan indirmeleri (DownloadManager + ön plan servisi + wake lock + bildirim + durdur)
 - [x] GitHub Actions CI (debug APK artifact)
 
-**Doğrulama:** launcher'daki her şey gerçek; APK kurulup sürüm indirilebilir,
-instance hazırlanabilir, JRE çıkarılabilir, JVM süreci boot edilir.
+## ✅ Aşama A — Disco Glass yeniden tasarım (0.2.0)
 
-## 🚧 Aşama 1 — Oyunu gerçekten çalıştırmak (0.2.x)
+- [x] **Yatay öncelikli kabuk**: sol sidebar (marka, navigasyon, hesap çipi) + üst bar (sayfa başlığı, indirme çipi, hesap çipi, saat)
+- [x] Dikey/dar ekranlar için alt navigasyon çubuğu (uyarlanabilir)
+- [x] **Cam bileşen kütüphanesi** (`ui/components/Glass.kt`): DiscoBackground (degrade + ışıma), `Modifier.glass`, GlassCard, GradientButton, GlassButton, GlassChip, Eyebrow, SectionTitle
+- [x] Disco paleti korunarak yeni tema (`#7C8CF8` / `#A5B4FC` / `#C4B5FD`), Material3 renk şeması
+- [x] **Ana Sayfa**: hero kartı (karşılama + "Minecraft Java" degrade başlık + hızlı eylemler), "Minecraft Sürümü" kartı (en son kararlı sürüm, tek tuşla indir), indirme paneli, "Sürümleriniz" ızgarası (hızlı başlat ▶), Hesap + Runtime kartı
+- [x] **Sürümler**: Kararlı / Snapshot / Tümü filtreleri, arka plan indirme durumu
+- [x] **İndir**: Modrinth keşfi, ikonlu cam kartlar, arama
+- [x] **Hesaplar / Runtime / Ayarlar** yeni görünümle
+- [x] GPL-3.0 lisansı + NOTICE atıfları (Zalith Launcher 2, PojavLauncher, LWJGL)
+- [x] Mojang manifest önbelleği (10 dk) — ekranlar/diyaloglar gereksiz istek atmaz
+
+## 🚧 Aşama B — Oyunu gerçekten çalıştırmak (0.3.x)
 
 Hedef: 1.16+ vanilla'nın Android'de açılıp ana menüyü göstermesi.
 
-- [ ] **LWJGL-Android köprüsü**: PojavLauncher'ın yaptığı gibi `org.lwjgl`'ın
-      Android uyarlamasını runtime'a enjekte et (GLFW → Android GLBC/Vulkan katmanı)
-- [ ] **Natives seçimi**: kütüphane indirmede classifier'lı native artifact'ları
-      (linux/arm64) indir ve `java.library.path`'e bağla
-- [ ] **JNI/custom-launch alternatifi**: process başlatma `targetSdk 28`'e
-      bağlı; JNI tabanlı launch ile modern hedef SDK'ya geçiş
-- [ ] Dokunmatik kontrol düzeni + sanal fare/klavye (ZalithLauncher2 referans)
-- [ ] OpenGL sürüm uyarıları ve cihaz uyumluluk matrisi
+**Neden mevcut yaklaşım yetmiyor:** vanilla LWJGL jar'ları masaüstü Linux
+kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köprüsü
++ input köprüsü + JNI ile JVM başlatma gerekir. Bu nedenle runtime,
+**GPL-3.0** lisanslı Zalith Launcher 2 / PojavLauncher C katmanından türetilecek.
 
-**Kaba süre:** deneyimli bir geliştirici için haftalar; mevcut iskeletle
-(Pojav'ın açık kaynak bileşenlerini entegre ederek) daha hızlı.
+- [ ] NDK 27 + CMake ile JNI katmanını projeye ekle (`jre_launcher`, `egl_bridge`,
+      `sdl_hook`, `input_bridge`, `awt_bridge` — Zalith/Pojav kaynaklarından, atıflarla)
+- [ ] LWJGL-Android: Zalith LWJGL fork'unun jar'ları + native kütüphaneleri assets'e ekle
+- [ ] Runtime bileşenleri: JRE 17/21 (caciocavallo, JNA, authlib-injector) paketleme
+- [ ] Yeni başlatma akışı: `JNI_CreateJavaVM` ile aynı süreçte JVM + GL surface
+- [ ] Renderer seçimi (GL4ES / NGGL4ES / LTW) ve oyun içi ekran
+- [ ] Dokunmatik kontroller + sanal fare/klavye + gamepad
+- [ ] `targetSdk` yükseltmesi (process exec bağımlılığı kalkınca)
 
-## 🚧 Aşama 2 — Masaüstü ile parite (0.3.x)
+## ⏳ Aşama C — Masaüstü ile parite (0.4.x)
 
 - [ ] Fabric/Forge/NeoForge kurulumu (inheritsFrom zinciri)
-- [ ] CurseForge desteği (kullanıcının kendi API anahtarı, masaüstündeki gibi)
+- [ ] CurseForge desteği (kullanıcının kendi API anahtarı)
 - [ ] Kaplama & pelerin yönetimi (yerel yggdrasil ucu ile çevrimdışı skin)
-- [ ] instance dışa/içe aktarma (masaüstü ile klasör uyumu)
-- [ ] split-screen/tablet düzenleri, 8+ dil desteği (i18n)
+- [ ] instance dışa/içe aktarma, i18n
 
-## 🚧 Aşama 3 — Dağıtım (0.4.x)
+## Bilinen sınırlar (0.2.0)
 
-- [ ] Release APK (imzalı) + sürüm sayfası
-- [ ] F-Droid / Play Store değerlendirmesi (targetSdk yükseltme buraya bağlı)
-- [ ] Otomatik güncelleme yok — masaüstü felsefesiyle aynı
-
-## Bilinen sınırlar (0.1.0)
-
-- Oyun GL init'inde durur: LWJGL-Android köprüsü olmadan JVM ana menüye
-  ulaşamaz (Aşama 1). Kurulum/çalıştırma günlüğünde net hata görünür.
+- Oyun JVM'i başlar ama GL init'inde durur: LWJGL-Android köprüsü Aşama B'de.
 - **1.20.5+ Java 21 gerektirir**; katalogda henüz JRE 21 yok (Pojav
-  depolarında sadece jre17/jre8 var). JRE 17 ile 1.17–1.20.4 çalışır.
-- `targetSdk` bilinçli olarak 28: exec() izni için. Aşama 1'de JNI ile yükselir.
+  depolarında sadece jre17/jre8 var). JRE 17 ile 1.17–1.20.4 hedeflenir.
+- `targetSdk` bilinçli olarak 28: exec() izni için. Aşama B'de JNI ile yükselir.
 - JRE, exec izni olan **dahili depoda** tutulur (harici depolama `noexec`).
 - SHA1 doğrulaması atlanıyor (indirmeler boyut kontrolüyle).
-- Mod yükleyiciler ve natives classifier'ları henüz yok.
-- Microsoft client_id varsayılan boş — Ayarlar'dan girilmeli (kendi Azure
-  uygulaman ücretsizdir).
+- Microsoft client_id varsayılan boş — Ayarlar'dan girilmeli.
