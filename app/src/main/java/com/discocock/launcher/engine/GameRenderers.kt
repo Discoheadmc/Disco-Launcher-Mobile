@@ -25,13 +25,9 @@ enum class GameRenderer(
         summary = "Varsayılan · en uyumlu",
         rendererId = "opengles2",
         library = "libgl4es_114.so",
-        env = linkedMapOf(
-            "LIBGL_ES" to "2",
-            "LIBGL_MIPMAP" to "3",
-            "LIBGL_NOERROR" to "1",
-            "LIBGL_NOINTOVLHACK" to "1",
-            "LIBGL_NORMALIZE" to "1",
-        ),
+        // Zalith's GL4ES wrapper passes no LIBGL_* overrides; the extra mipmap/normalize
+        // flags made GL4ES slow down progressively over time on device.
+        env = emptyMap(),
     ),
     KRYPTON(
         key = "krypton",

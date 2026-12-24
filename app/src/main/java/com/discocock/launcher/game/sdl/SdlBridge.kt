@@ -292,4 +292,14 @@ object SdlBridge {
     @Keep
     @JvmStatic
     external fun isNativeTextInputActive(): Boolean
+
+    /**
+     * Pushes an SDL_EVENT_WINDOW_RESIZED for the primary SDL window with the real surface size.
+     * Needed once after the game's window exists: SDL's Android backend overrides the requested
+     * window size at creation without emitting a resize event, which leaves Minecraft's logical
+     * window size at the requested default and breaks mouse coordinate mapping.
+     */
+    @Keep
+    @JvmStatic
+    external fun pushWindowSize(width: Int, height: Int): Boolean
 }

@@ -16,6 +16,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -60,6 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -384,7 +388,7 @@ class GameActivity : ComponentActivity() {
 private fun GameScreen(activity: GameActivity, ui: GameUiState) {
     val container = activity.container
     val holder = remember { GameInput.Holder() }
-    var mouseMode by remember { mutableStateOf(true) } // true = touch is the mouse cursor (good for menus)
+    var mouseMode by remember { mutableStateOf(false) } // true = virtual mouse (cursor + clicks); toggled by IME
     var controlsVisible by remember { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
@@ -405,6 +409,15 @@ private fun GameScreen(activity: GameActivity, ui: GameUiState) {
     // While the chat dialog is open, hardware keys belong to its text field, not the game.
     LaunchedEffect(chatOpen) {
         activity.textInputOpen = chatOpen
+    }
+    // MC 26.x (SDL): sync the logical window size once the SDL window exists (first frame),
+    // otherwise mouse coordinates are scaled against the default 854x480 size and clicks miss.
+    LaunchedEffect(ui.firstFrame) {
+        if (ui.firstFrame && SdlBridge.sdlEnabled) {
+            val w = CallbackBridge.windowWidth
+            val h = CallbackBridge.windowHeight
+            if (w > 0 && h > 0) SdlBridge.pushWindowSize(w, h)
+        }
     }
     DisposableEffect(Unit) {
         onDispose { activity.textInputOpen = false }
@@ -473,6 +486,8 @@ private fun GameScreen(activity: GameActivity, ui: GameUiState) {
             if (controlsVisible) {
                 ControlsOverlay(
                     holder = holder,
+                    mouseMode = mouseMode,
+                    onToggleMouse = { mouseMode = !mouseMode },
                     onChat = {
                         if (ui.grabbed) {
                             // In-game: open the chat screen first, then type through the dialog.
@@ -486,11 +501,12 @@ private fun GameScreen(activity: GameActivity, ui: GameUiState) {
                 )
             }
             // FPS chip + GUI button: kept outside ControlsOverlay so they stay reachable
-            // even while the other touch controls are hidden (long-press GUI = launcher menu).
+            // even while the other touch controls are hidden. GUI shows/hides the touch
+            // controls; long-press opens the launcher menu.
             TopRightHud(
                 ui = ui,
-                mouseMode = mouseMode,
-                onToggleMouse = { mouseMode = !mouseMode },
+                controlsVisible = controlsVisible,
+                onToggleControls = { controlsVisible = !controlsVisible },
                 onMenu = { menuOpen = true },
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -555,9 +571,11 @@ private fun GameScreen(activity: GameActivity, ui: GameUiState) {
 
 /**
  * Full-screen touch area.
- *  - mouseMode: touch position = mouse cursor position, pressing = left button down.
- *  - look mode: dragging moves the virtual cursor relatively (like a grabbed mouse);
- *    a tap is a left click at the current cursor position.
+ *  - virtual mouse (mouseMode): the touch position moves the on-screen cursor and pressing
+ *    holds the left button (drag = move while held, release = click).
+ *  - look mode: dragging moves the cursor relatively (camera when grabbed); a tap is a
+ *    left click at the current cursor position.
+ * While the virtual mouse is active a visible pointer arrow is drawn at the cursor position.
  */
 @Composable
 private fun LookArea(ui: GameUiState, mouseMode: Boolean, onCursor: (Offset) -> Unit, modifier: Modifier) {
@@ -599,22 +617,49 @@ private fun LookArea(ui: GameUiState, mouseMode: Boolean, onCursor: (Offset) -> 
                         lastX = change.position.x
                         lastY = change.position.y
                         moved += abs(dx) + abs(dy)
-                        c = Offset((c.x + dx).coerceIn(0f, w - 1f), (c.y + dy).coerceIn(0f, h - 1f))
-                        cursor = c
-                        onCursor(c)
-                        GameInput.cursorPos(c.x, c.y)
+                        if (ui.grabbed) {
+                            // In-game the game grabs the mouse and expects relative motion (camera look).
+                            GameInput.cursorDelta(dx, dy)
+                        } else {
+                            c = Offset((c.x + dx).coerceIn(0f, w - 1f), (c.y + dy).coerceIn(0f, h - 1f))
+                            cursor = c
+                            onCursor(c)
+                            GameInput.cursorPos(c.x, c.y)
+                        }
                     }
                     if (moved < 24f) {
-                        cursor = c
-                        onCursor(c)
-                        GameInput.cursorPos(c.x, c.y)
+                        if (!ui.grabbed) {
+                            cursor = c
+                            onCursor(c)
+                            GameInput.cursorPos(c.x, c.y)
+                        }
                         GameInput.mouseButton(GameInput.MOUSE_LEFT, true)
                         GameInput.mouseButton(GameInput.MOUSE_LEFT, false)
                     }
                 }
             }
         },
-    )
+    ) {
+        // Visible virtual mouse pointer (only while the virtual mouse is active).
+        if (mouseMode) {
+            Canvas(Modifier.fillMaxSize()) {
+                val c = cursor ?: Offset(size.width / 2f, size.height / 2f)
+                val s = 1.7.dp.toPx()
+                val arrow = Path().apply {
+                    moveTo(c.x, c.y)
+                    lineTo(c.x, c.y + 17f * s)
+                    lineTo(c.x + 4.4f * s, c.y + 12.8f * s)
+                    lineTo(c.x + 7.4f * s, c.y + 19.2f * s)
+                    lineTo(c.x + 10.2f * s, c.y + 17.9f * s)
+                    lineTo(c.x + 7.2f * s, c.y + 11.5f * s)
+                    lineTo(c.x + 12.6f * s, c.y + 11.2f * s)
+                    close()
+                }
+                drawPath(arrow, Color.White)
+                drawPath(arrow, Color.Black, style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round))
+            }
+        }
+    }
 }
 
 // Cryogenic-style HUD: borderless translucent dark rounded keys with white labels.
@@ -712,15 +757,15 @@ private fun EscKey(holder: GameInput.Holder, onMenu: () -> Unit, modifier: Modif
 
 /**
  * Top-right HUD cluster: FPS capsule + GUI button.
- *  - tap GUI → toggle touch mode (mouse cursor ↔ look)
- *  - long-press GUI → open the launcher's in-game menu (exit / hide controls / …)
+ *  - tap GUI → show/hide the touch controls (this button + FPS stay visible)
+ *  - long-press GUI → open the launcher's in-game menu (exit / controls / chat)
  * Rendered outside [ControlsOverlay] so it stays reachable even when controls are hidden.
  */
 @Composable
 private fun TopRightHud(
     ui: GameUiState,
-    mouseMode: Boolean,
-    onToggleMouse: () -> Unit,
+    controlsVisible: Boolean,
+    onToggleControls: () -> Unit,
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -749,7 +794,7 @@ private fun TopRightHud(
 
         var pressed by remember { mutableStateOf(false) }
         val guiShape = RoundedCornerShape(9.dp)
-        val guiBase = if (mouseMode) Color(0xCC5E6B86) else Color(0x73000000)
+        val guiBase = if (controlsVisible) Color(0xCC5E6B86) else Color(0x73000000)
         Box(
             Modifier
                 .size(width = 64.dp, height = 36.dp)
@@ -765,7 +810,7 @@ private fun TopRightHud(
                             }
                         },
                         onLongPress = { onMenu() },
-                        onTap = { onToggleMouse() },
+                        onTap = { onToggleControls() },
                     )
                 },
             contentAlignment = Alignment.Center,
@@ -778,6 +823,8 @@ private fun TopRightHud(
 @Composable
 private fun ControlsOverlay(
     holder: GameInput.Holder,
+    mouseMode: Boolean,
+    onToggleMouse: () -> Unit,
     onChat: () -> Unit,
     onMenu: () -> Unit,
     modifier: Modifier,
@@ -802,7 +849,8 @@ private fun ControlsOverlay(
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 HudKey("Tab", keySize) { down -> holder.key(GameInput.KEY_TAB, down) }
                 HudKey("T", keySize) { down -> holder.key(GameInput.KEY_T, down) }
-                HudKey("IME", keySize) { down -> if (down) onChat() }
+                // IME = virtual mouse toggle (tap); chat / soft-keyboard input on long-press.
+                ImeKey(active = mouseMode, modifier = keySize, onToggle = onToggleMouse, onLongPress = onChat)
             }
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
@@ -921,6 +969,34 @@ private fun MouseColumn(
             Modifier.size(13.dp).border(2.dp, Color.White, RoundedCornerShape(2.dp))
         }
         Box(icon)
+    }
+}
+
+/** IME key: highlights while the virtual mouse is active; long-press opens the chat dialog. */
+@Composable
+private fun ImeKey(active: Boolean, modifier: Modifier = Modifier, onToggle: () -> Unit, onLongPress: () -> Unit) {
+    var pressed by remember { mutableStateOf(false) }
+    val base = if (active) Color(0xCC5E6B86) else HudKeyBg
+    Box(
+        modifier
+            .hudSurface(RoundedCornerShape(9.dp), base, pressed)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        try {
+                            tryAwaitRelease()
+                        } finally {
+                            pressed = false
+                        }
+                    },
+                    onLongPress = { onLongPress() },
+                    onTap = { onToggle() },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("IME", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

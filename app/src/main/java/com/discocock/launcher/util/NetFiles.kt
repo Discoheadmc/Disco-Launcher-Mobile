@@ -91,12 +91,14 @@ object NetFiles {
 
     /** Extracts a .zip, refusing entries that would escape the target dir. */
     fun unzip(zipFile: File, targetDir: File) {
-        val targetPrefix = targetDir.canonicalPath + File.separator
+        val targetRoot = targetDir.canonicalPath
+        val targetPrefix = targetRoot + File.separator
         ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
                 val out = File(targetDir, entry.name)
-                if (!out.canonicalPath.startsWith(targetPrefix)) {
+                val outCanonical = out.canonicalPath
+                if (outCanonical != targetRoot && !outCanonical.startsWith(targetPrefix)) {
                     throw IOException(Loc.t("Zip girişi hedef dışına çıkıyor: ${entry.name}", "Zip entry escapes target: ${entry.name}"))
                 }
                 if (entry.isDirectory) {

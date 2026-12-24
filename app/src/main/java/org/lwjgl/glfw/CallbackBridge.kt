@@ -205,7 +205,14 @@ object CallbackBridge {
         nativeSendCursorPos(x, y)
         if (!SdlBridge.sdlEnabled) return
         try {
-            SDLActivity.onNativeMouse(0, MotionEvent.ACTION_MOVE, x, y, false)
+            // Absolute cursor position for SDL's Android mouse handler (relative = false).
+            SDLActivity.onNativeMouse(
+                sMouseButtonState,
+                MotionEvent.ACTION_HOVER_MOVE,
+                x,
+                y,
+                false,
+            )
         } catch (_: Throwable) {
         }
     }
@@ -218,7 +225,7 @@ object CallbackBridge {
         nativeSendCursorPos(mouseX, mouseY)
         if (!SdlBridge.sdlEnabled) return
         try {
-            SDLActivity.onNativeMouse(0, MotionEvent.ACTION_MOVE, x, y, true)
+            SDLActivity.onNativeMouse(sMouseButtonState, MotionEvent.ACTION_MOVE, x, y, true)
         } catch (_: Throwable) {
         }
     }
@@ -325,6 +332,14 @@ object CallbackBridge {
             sMouseButtonState = sMouseButtonState and androidButton.inv()
         }
         try {
+            // Sync the pointer position first so SDL's button event lands at the cursor.
+            SDLActivity.onNativeMouse(
+                sMouseButtonState,
+                MotionEvent.ACTION_HOVER_MOVE,
+                mouseX,
+                mouseY,
+                false,
+            )
             SDLActivity.onNativeMouse(
                 sMouseButtonState,
                 if (isDown) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP,

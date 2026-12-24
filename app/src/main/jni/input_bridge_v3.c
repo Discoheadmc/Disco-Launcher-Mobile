@@ -14,6 +14,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <libgen.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdatomic.h>
@@ -520,6 +521,36 @@ Java_com_discocock_launcher_game_sdl_SdlBridge_setNativeTextInputActive(__attrib
         LOG_TO_E("<%s> %s", "SDL", "setNativeTextInputActive: SDL_RunOnMainThread dispatch failed");
     }
     return result ? JNI_TRUE : JNI_FALSE;
+}
+
+
+// SDL's Android backend forces the SDL window to the surface size inside SDL_CreateWindow
+// without emitting SDL_EVENT_WINDOW_RESIZED, so Minecraft's Window keeps the size it requested
+// (854x480) as its logical size while the framebuffer is the full surface size. Mouse coordinates
+// then get scaled against the wrong width/height and every click misses. Deliver the real size
+// once so Window.onResize() brings the logical size in sync.
+JNIEXPORT jboolean JNICALL
+Java_com_discocock_launcher_game_sdl_SdlBridge_pushWindowSize(__attribute__((unused)) JNIEnv* env, __attribute__((unused)) jclass clazz, jint width, jint height) {
+    if (sSdlPrimaryWindow == NULL || width <= 0 || height <= 0) return JNI_FALSE;
+    void *handle = dlopen("libSDL3.so", RTLD_NOW);
+    if (handle == NULL) return JNI_FALSE;
+    typedef unsigned int (*getId_t)(void *);
+    typedef int (*pushEvent_t)(void *);
+    getId_t getId = (getId_t) dlsym(handle, "SDL_GetWindowID");
+    pushEvent_t pushEvent = (pushEvent_t) dlsym(handle, "SDL_PushEvent");
+    if (getId == NULL || pushEvent == NULL) return JNI_FALSE;
+    unsigned int type = 0x206u; // SDL_EVENT_WINDOW_RESIZED
+    unsigned int wid = getId(sSdlPrimaryWindow);
+    unsigned char ev[128];
+    memset(ev, 0, sizeof(ev));
+    int d1 = width, d2 = height;
+    memcpy(ev + 0, &type, 4);
+    memcpy(ev + 16, &wid, 4);
+    memcpy(ev + 20, &d1, 4);
+    memcpy(ev + 24, &d2, 4);
+    int pushed = pushEvent(ev);
+    LOG_TO_I("<%s> pushWindowSize %dx%d wid=%u pushed=%d", "SDL", width, height, wid, pushed);
+    return pushed ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL

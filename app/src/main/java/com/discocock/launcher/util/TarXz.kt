@@ -15,12 +15,14 @@ object TarXz {
 
     fun extract(input: InputStream, target: File, onEntry: ((String) -> Unit)? = null) {
         target.mkdirs()
-        val targetPrefix = target.canonicalPath + File.separator
+        val targetRoot = target.canonicalPath
+        val targetPrefix = targetRoot + File.separator
         TarArchiveInputStream(XZCompressorInputStream(BufferedInputStream(input, 64 * 1024))).use { tar ->
             var entry = tar.nextTarEntry
             while (entry != null) {
                 val out = File(target, entry.name)
-                if (!out.canonicalPath.startsWith(targetPrefix)) {
+                val outCanonical = out.canonicalPath
+                if (outCanonical != targetRoot && !outCanonical.startsWith(targetPrefix)) {
                     throw IOException(Loc.t("Arşiv girişi hedef dışına çıkıyor: ${entry.name}", "Archive entry escapes target: ${entry.name}"))
                 }
                 when {

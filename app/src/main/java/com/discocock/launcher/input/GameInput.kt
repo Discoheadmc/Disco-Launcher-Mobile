@@ -36,6 +36,11 @@ object GameInput {
         runCatching { CallbackBridge.sendCursorPos(x, y) }
     }
 
+    /** Relative mouse movement (camera look while the game has grabbed the cursor). */
+    fun cursorDelta(dx: Float, dy: Float) {
+        runCatching { CallbackBridge.sendCursorDelta(dx, dy) }
+    }
+
     fun mouseButton(button: Int, pressed: Boolean) {
         runCatching { CallbackBridge.sendMouseButton(button, pressed) }
     }

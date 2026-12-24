@@ -58,7 +58,8 @@ class MrpackInstaller {
                     .toList()
                 val total = overrideEntries.size + downloadFiles.size
                 var step = 0
-                val instancePrefix = instanceDir.canonicalPath + File.separator
+                val instanceRoot = instanceDir.canonicalPath
+                val instancePrefix = instanceRoot + File.separator
 
                 // 1. overrides/ -> instance dir
                 for (entry in overrideEntries) {
@@ -68,7 +69,8 @@ class MrpackInstaller {
                     }
                     val relative = entry.name.removePrefix("overrides/")
                     val out = File(instanceDir, relative)
-                    if (!out.canonicalPath.startsWith(instancePrefix)) {
+                    val outCanonical = out.canonicalPath
+                    if (outCanonical != instanceRoot && !outCanonical.startsWith(instancePrefix)) {
                         throw IOException(Loc.t("Override hedef dışına çıkıyor: ${entry.name}", "Override escapes target: ${entry.name}"))
                     }
                     out.parentFile?.mkdirs()
@@ -85,7 +87,8 @@ class MrpackInstaller {
                     if (url.isNullOrBlank()) continue
                     _progress.value = MrpackProgress.Working(Loc.t("Modlar", "Mods"), step, total)
                     val out = File(instanceDir, path)
-                    if (!out.canonicalPath.startsWith(instancePrefix)) {
+                    val outCanonical = out.canonicalPath
+                    if (outCanonical == instanceRoot || !outCanonical.startsWith(instancePrefix)) {
                         throw IOException(Loc.t("Mod yolu hedef dışına çıkıyor: $path", "Mod path escapes target: $path"))
                     }
                     out.parentFile?.mkdirs()

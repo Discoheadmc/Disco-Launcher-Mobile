@@ -1,4 +1,4 @@
-﻿plugins {
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -19,8 +19,8 @@ android {
         // diagnostic probeExec and legacy GameLauncher still exec bin/java from app
         // storage and are blocked by W^X on Android 10+.
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.5.1"
+        versionCode = 7
+        versionName = "0.6.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -104,6 +104,7 @@ dependencies {
     // LWJGL Android fork natives (packaged as APK assets), SDL and OpenAL jni libs.
     implementation(files("libs/lwjgl-3.3.3-natives-release.aar"))
     implementation(files("libs/lwjgl-3.4.1-natives-release.aar"))
+    implementation(files("libs/spirv-cross-natives.aar"))
     implementation(files("libs/SDL-release.aar"))
     implementation(files("libs/openal-soft-release.aar"))
     // Alternative OpenGL renderers (selectable in Settings): Krypton NG-GL4ES,

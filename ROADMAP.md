@@ -78,9 +78,15 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
       kopya (`libdiscojava17/21/25.so`, `libdiscojspawn*.so`) olarak konup symlink ile bağlanıyor; alt JVM'lere
       `LD_PRELOAD=libdisconotag.so` (`mallopt` ile heap pointer tagging kapalı) veriliyor → Forge installer processor'ları
       cihazda çalıştı
-- [ ] 26.x (Java 25 + LWJGL 3.4.x/SDL3): **JRE 25 (25.0.5.1), LWJGL 3.4.1 jar+native, JNA 5.19.1 gömüldü** ve
-      `EngineAssets`/`EngineLauncher`/`javaVersionFor` sürüme göre seçim yapıyor; **eksik: SDL3 Java host katmanı**
-      (`org.libsdl.app.*` + tam `SdlBridge` + `CallbackBridge.notifyLauncher` + input ikili yönlendirme) → 26.4.1 henüz açılmaz
+- [x] 26.x (Java 25 + LWJGL 3.4.x/SDL3, 0.6.0): `org.libsdl.app.*` (SDL3/SDL2 AAR + SDLActivity/SDLSurface/SDLControllerManager),
+      `SdlBridge`/`SdlKeycodes`/`SdlTextSender`, `CallbackBridge.notifyLauncher` SDL init, klavye/fare/metin yönlendirmesi,
+      `spirv-cross-natives.aar`; **26.4.1 cihazda açıldı, 60 FPS** (atlaslar/ses/klavye; `F2` ekran görüntüsü doğrulandı)
+- [x] **Sanal fare (0.6.0)**: HUD `IME` düğmesi sanal fareyi açar/kapatır — ekranda görünür ok imleci, dokunma = sol tık,
+      sürükleme = imleç hareketi; uzun basış = sohbet. `GUI` düğmesi dokunmatik kontrolleri gösterir/gizler (uzun basış = menü).
+      SDL (26.x) yolunda mutlak hareket `ACTION_HOVER_MOVE` ile gönderiliyor ve ilk kareden sonra SDL'ye gerçek pencere
+      boyutu (`SDL_EVENT_WINDOW_RESIZED`) itilerek MC'nin mantıksal pencere boyutu (854×480) düzeltildi — 26.4.1'de tıklama
+      ve menü geçişi doğrulandı; GLFW yolunda (1.20.4/1.21.1) tıklama/sürükleme doğrulandı. Oyun içi bakış (grabbed) artık
+      göreli hareket (`sendCursorDelta`) kullanıyor.
 
 ## ⏳ Aşama C — Masaüstü ile parite (0.4.x)
 
@@ -113,17 +119,21 @@ kütüphaneleri içerir; Android'de LWJGL'nin Android derlemesi + EGL/SDL köpr�
       Dil ve üst barda hızlı TR/EN düğmesi); kabuk, tüm ekranlar/diyaloglar ve oyun içi HUD çevrildi (backend hata/progress
       metinleri Türkçe kaldı)
 
-## Bilinen sınırlar (0.5.0)
+## Bilinen sınırlar (0.6.0)
 
 - Dokunmatik kontroller temel seviyede (sabit joystick + tuşlar); düzenleyici yok. Klavye ve gamepad destekleniyor.
 - Mod yönetimi Fabric ve Forge/NeoForge instance'larında; CurseForge için kullanıcının kendi API anahtarı gerekir
   (bazı modlarda `allowModDistribution=false` → indirme başarısız olabilir).
 - NeoForge kurulumu aynı `ForgeInstaller` kod yolunu kullanır; cihazda yalnız Forge 1.20.4 doğrulandı.
-- 26.x (ör. 26.4.1) **Java 25 + LWJGL 3.4.x (SDL3)** ister: JRE 25/LWJGL 3.4.1/JNA 5.19.1 gömülü ve seçim otomatik,
-  ancak SDL3 Java host katmanı olmadığı için 26.x henüz açılmaz.
-- 1.20.5+ sürümleri Java 21 ister; gömülü `jre-21` ile 1.21.1 cihazda açıldı.
+- 26.x (ör. 26.4.1) **Java 25 + LWJGL 3.4.x (SDL3)** ister: JRE 25/LWJGL 3.4.1/JNA 5.19.1 gömülü, SDL3 host katmanı
+  eklendi; 26.4.1 cihazda 60 FPS açılıyor. Zip kök girdisi (`./`) kontrolü sıkılaştırılan arşiv doğrulamasında düzeltildi.
+- **≤1.21.1 (GLFW/EGL yolu) bu Samsung cihazda 1–2 FPS**: simpleperf + Java stack örneklemesi, `TextureAtlas.cycleAnimationFrames()`
+  içindeki `glTexSubImage2D` çağrılarının satıcı sürücüsünde (`libGLESv2_samsung.so`) ~0.5 sn/frame harcadığını gösterdi;
+  GL4ES, Krypton ve MobileGlues üçünde de aynı. 26.4.1 (SDL yolu) bu yükten etkilenmiyor. Tarayıcı/sürücü tarafı bir
+  performans sorunu; ileride animasyonlu atlas güncellemelerini azaltan bir yol (ör. doku atlası güncelleme sıklığı) gerekebilir.
+- 1.20.5+ sürümleri Java 21 ister; gömülü `jre-21` ile 1.21.1 cihazda açıldı (FPS sorunu yukarıdaki gibi).
 - Dışa aktarma yalnızca instance klasörünü (`saves`, `mods`, `config`…) taşır; sürüm kütüphaneleri/JRE hedef cihazda ayrıca kurulur.
-- Renderer'lar: GL4ES varsayılan ve akıcı; Krypton (NG-GL4ES) ve MobileGlues açılıyor ama bu cihazda yavaş.
+- Renderer'lar: GL4ES varsayılan; Krypton (NG-GL4ES) ve MobileGlues açılıyor. 26.4.1'de Krypton ile 60 FPS doğrulandı.
 - `targetSdk` 34: `android:allowNativeHeapPointerTagging="false"` JVM için zorunlu (aksi halde OpenJDK `Pointer tag ...
   truncated` ile çöker); `exec` gerektiren yardımcılar jniLibs'e executable kopyalanır (`libdiscojava*`/`libdiscojspawn*`)
   ve symlink'lenir; alt JVM'lere `LD_PRELOAD=libdisconotag.so` verilir.

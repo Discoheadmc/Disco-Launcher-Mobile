@@ -20,11 +20,12 @@
 
 ---
 
-> ✅ **Durum (0.5.1):** Oyun **telefonda çalışıyor** — GPL-3.0 runtime (Zalith/Pojav JNI katmanı + LWJGL-Android + EGL
-> köprüsü + gömülü JRE 17/21/25) ile 1.20.4 (FPS ~50), 1.21.1 (Java 21), Fabric, **Forge 1.20.4** ve NeoForge kurulumu;
-> mod yönetimi (Modrinth + CurseForge + Fabric API), kaplama/pelerin + **3D skin görüntüleyici**, dışa/içe aktarma,
-> Türkçe/İngilizce arayüz ve **Cryogenic tarzı yeni dokunmatik HUD**. Kalanlar: 26.x için SDL3 host katmanı,
-> 16 KB sayfa hizalı prebuilt/JRE — bkz. [ROADMAP](ROADMAP.md).
+> ✅ **Durum (0.6.0):** Oyun **telefonda çalışıyor** — GPL-3.0 runtime (Zalith/Pojav JNI katmanı + LWJGL-Android + EGL
+> köprüsü + gömülü JRE 17/21/25 + **26.x için SDL3 host katmanı**) ile 1.20.4, 1.21.1 (Java 21), Fabric, **Forge 1.20.4**,
+> NeoForge kurulumu ve **26.4.1 (Java 25 + LWJGL 3.4.1 + SDL3, 60 FPS)**; mod yönetimi (Modrinth + CurseForge + Fabric API),
+> kaplama/pelerin + **3D skin görüntüleyici**, dışa/içe aktarma, Türkçe/İngilizce arayüz, **Cryogenic tarzı dokunmatik HUD
+> + IME ile açılan sanal fare**. Bilinen: bu Samsung cihazda ≤1.21.1 (GLFW/EGL yolu) satıcı sürücüsündeki `glTexSubImage2D`
+> yavaşlığı nedeniyle düşük FPS veriyor; 26.4.1 60 FPS — bkz. [ROADMAP](ROADMAP.md).
 
 ## ✨ Özellikler
 
