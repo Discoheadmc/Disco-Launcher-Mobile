@@ -159,6 +159,8 @@ fun RuntimeScreen() {
                                 (if (runtime.version.isBlank()) "Java" else runtime.version) + " · " + runtime.javaBinary,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             )
                         }
                         GlassChip(t("Hazır", "Ready"), selected = true)
@@ -172,7 +174,10 @@ fun RuntimeScreen() {
 
         SectionTitle(t("Hazır katalog", "Available catalog"))
         RUNTIME_CATALOG.forEach { entry ->
-            val downloading = activeDownloads.any { it.id == "runtime:${entry.name}" || it.id == "runtime:auto" }
+            val entryActiveId = "runtime:${entry.name}"
+            val entryActive = activeDownloads.any { it.id == entryActiveId }
+            val autoActive = activeDownloads.any { it.id == "runtime:auto" }
+            val downloading = entryActive || autoActive
             val installed = runtimes.any { it.name == entry.name }
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -191,14 +196,16 @@ fun RuntimeScreen() {
                     when {
                         downloading -> GlassButton(
                             text = t("Durdur", "Stop"),
-                            onClick = { container.downloads.cancel("runtime:${entry.name}") },
-                            height = 38.dp,
+                            // Cancel the job that is actually running ("runtime:auto" for auto installs,
+                            // which otherwise could not be stopped from this row).
+                            onClick = { container.downloads.cancel(if (entryActive) entryActiveId else "runtime:auto") },
+                            height = 40.dp,
                         )
                         installed -> GlassChip(t("Kurulu", "Installed"), selected = true)
                         else -> GradientButton(
                             text = t("Kur", "Install"),
                             onClick = { container.downloads.installRuntime(entry) },
-                            height = 38.dp,
+                            height = 40.dp,
                         )
                     }
                 }

@@ -1,11 +1,17 @@
 package com.discocock.launcher.engine
 
 import android.content.Context
+import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.TarXz
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Prepares the bundled JNI runtime files in internal storage (exec allowed):
@@ -16,7 +22,11 @@ import java.io.IOException
  *  - JNA native dispatch library (5.16.0 default, 5.19.1 for Java 25 / 26.x)
  *
  * Assets live under `assets/runtime/...` in the APK; everything is extracted
- * lazily, idempotently and only once.
+ * lazily and idempotently. Preparation is serialized both inside the process
+ * (per-version mutex) and across processes (file lock), and every component is
+ * extracted into a temp directory and renamed into place once complete, with
+ * a `.complete` marker so an interrupted extraction is never mistaken for a
+ * working runtime.
  */
 class EngineAssets(private val context: Context, val root: File) {
 
@@ -77,6 +87,24 @@ class EngineAssets(private val context: Context, val root: File) {
      * Blocks the calling IO coroutine for the duration of the extraction.
      */
     suspend fun prepare(javaVersion: Int, onProgress: (String) -> Unit = {}): File = withContext(Dispatchers.IO) {
+        mutexFor(javaVersion).withLock {
+            root.mkdirs()
+            FileChannel.open(
+                File(root, ".engine.lock").toPath(),
+                StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE,
+            ).use { channel ->
+                val lock = channel.lock()
+                try {
+                    prepareLocked(javaVersion, onProgress)
+                } finally {
+                    runCatching { lock.release() }
+                }
+            }
+        }
+    }
+
+    private fun prepareLocked(javaVersion: Int, onProgress: (String) -> Unit): File {
         cacheDir.mkdirs()
         val name = jreName(javaVersion)
         val jre = jreDir(javaVersion)
@@ -87,39 +115,113 @@ class EngineAssets(private val context: Context, val root: File) {
             java.nio.file.Files.isSymbolicLink(javaFile.toPath()) && !javaFile.exists()
         }.getOrDefault(false)
         if (danglingJavaLink) runCatching { java.nio.file.Files.delete(javaFile.toPath()) }
-        val hasLauncher = javaFile.exists() || File(jre, "bin/java.real").exists()
-        if (!hasLauncher || !File(jre, "lib/server/libjvm.so").exists()) {
-            onProgress("Java runtime çıkarılıyor ($name)…")
-            extractJre(name, jre)
+
+        if (!isJreComplete(jre)) {
+            onProgress(Loc.t("Java runtime çıkarılıyor ($name)…", "Extracting Java runtime ($name)…"))
+            val tmp = freshTempDir("$name-extract")
+            try {
+                extractJre(name, tmp)
+                markComplete(tmp)
+                replaceDir(tmp, jre)
+            } catch (e: Exception) {
+                runCatching { tmp.deleteRecursively() }
+                throw e
+            }
         }
         installStubLibs(jre, javaVersion)
+
         val lwjglVersion = lwjglVersionDir(javaVersion)
         val lwjgl = lwjglDirFor(javaVersion)
-        val lwjglNatives = lwjglNativesDirFor(javaVersion)
-        if (!File(lwjgl, "lwjgl.jar").exists()) {
-            onProgress("LWJGL bileşenleri hazırlanıyor…")
-            copyAssetTree("runtime/lwjgl/$lwjglVersion", lwjgl)
+        if (!isComponentComplete(lwjgl, File(lwjgl, "lwjgl.jar"))) {
+            onProgress(Loc.t("LWJGL bileşenleri hazırlanıyor…", "Preparing LWJGL components…"))
+            copyComponentAtomically("runtime/lwjgl/$lwjglVersion", lwjgl)
         }
-        if (!File(lwjglNatives, "liblwjgl.so").exists()) {
+        val lwjglNatives = lwjglNativesDirFor(javaVersion)
+        if (!isComponentComplete(lwjglNatives, File(lwjglNatives, "liblwjgl.so"))) {
             // Native libs come from the `lwjgl-<version>-natives-release.aar` dependency; they are
             // packaged as APK assets and must be extracted to an exec-allowed directory.
-            copyAssetTree("app_runtime/lwjgl/$lwjglVersion/natives/arm64-v8a", lwjglNatives)
+            copyComponentAtomically("app_runtime/lwjgl/$lwjglVersion/natives/arm64-v8a", lwjglNatives)
             lwjglNatives.listFiles()?.forEach { if (it.isFile) it.setExecutable(true, false) }
         }
-        if (!File(componentsDir, "caciocavallo17/cacio-agent.jar").exists()) {
-            onProgress("Launcher bileşenleri hazırlanıyor…")
-            copyAssetTree("runtime/components", componentsDir)
+        if (!isComponentComplete(componentsDir, File(componentsDir, "caciocavallo17/cacio-agent.jar"))) {
+            onProgress(Loc.t("Launcher bileşenleri hazırlanıyor…", "Preparing launcher components…"))
+            copyComponentAtomically("runtime/components", componentsDir)
         }
         val legacyJna = File(jnaDir, "arm64-v8a/libjnidispatch.so")
-        if (!legacyJna.exists()) {
-            copyAssetTree("runtime/jna", jnaDir)
+        if (!isComponentComplete(jnaDir, legacyJna)) {
+            copyComponentAtomically("runtime/jna", jnaDir)
         }
         val jnaNative = jnaNativeDirFor(javaVersion)
-        if (!File(jnaNative, "libjnidispatch.so").exists()) {
-            copyAssetTree("runtime/jna/5.19.1/arm64-v8a", jnaNative)
+        if (!isComponentComplete(jnaNative, File(jnaNative, "libjnidispatch.so"))) {
+            copyComponentAtomically("runtime/jna/5.19.1/arm64-v8a", jnaNative)
         }
-        onProgress("Hazır")
-        jre
+        onProgress(Loc.t("Hazır", "Ready"))
+        return jre
+    }
+
+    private fun mutexFor(javaVersion: Int): Mutex = mutexes.getOrPut(javaVersion) { Mutex() }
+
+    private fun isJreComplete(jre: File): Boolean {
+        val marker = File(jre, ".complete")
+        if (marker.isFile) return true
+        // Installs created by older versions have no marker: accept them when the
+        // essential files are present and record the marker from now on.
+        val hasLauncher = File(jre, "bin/java").exists() || File(jre, "bin/java.real").exists()
+        val complete = hasLauncher &&
+            File(jre, "lib/server/libjvm.so").isFile &&
+            File(jre, "lib/modules").isFile &&
+            File(jre, "lib/jvm.cfg").isFile
+        if (complete) runCatching { markComplete(jre) }
+        return complete
+    }
+
+    private fun isComponentComplete(dir: File, keyFile: File): Boolean {
+        val marker = File(dir, ".complete")
+        if (marker.isFile) return true
+        if (keyFile.isFile) {
+            runCatching { markComplete(dir) }
+            return true
+        }
+        return false
+    }
+
+    private fun markComplete(dir: File) {
+        runCatching { File(dir, ".complete").writeText("ok") }
+    }
+
+    private fun freshTempDir(prefix: String): File =
+        File(root, "$prefix-${System.currentTimeMillis().toString(36)}").apply {
+            deleteRecursively()
+            mkdirs()
+        }
+
+    /** Replaces [target] with the fully written [tmp] directory. */
+    private fun replaceDir(tmp: File, target: File) {
+        target.parentFile?.mkdirs()
+        val old = File(target.parentFile, target.name + ".old-" + System.nanoTime().toString(36))
+        var movedOld = false
+        if (target.exists()) {
+            movedOld = runCatching { target.renameTo(old) }.getOrDefault(false)
+            if (!movedOld) target.deleteRecursively()
+        }
+        if (!tmp.renameTo(target)) {
+            tmp.copyRecursively(target, overwrite = true)
+            tmp.deleteRecursively()
+        }
+        if (movedOld) runCatching { old.deleteRecursively() }
+        if (!target.exists()) throw IOException("Bileşen yerleştirilemedi: ${target.name}")
+    }
+
+    private fun copyComponentAtomically(assetPath: String, target: File) {
+        val tmp = freshTempDir("comp")
+        try {
+            copyAssetTree(assetPath, tmp)
+            markComplete(tmp)
+            replaceDir(tmp, target)
+        } catch (e: Exception) {
+            runCatching { tmp.deleteRecursively() }
+            throw e
+        }
     }
 
     /**
@@ -128,7 +230,7 @@ class EngineAssets(private val context: Context, val root: File) {
      * native lib dir — copy them into the runtime (same as Zalith's RuntimesManager).
      */
     private fun installStubLibs(jre: File, javaVersion: Int) {
-        val nativeLib = File(context.applicationInfo.nativeLibraryDir)
+        val nativeLib = nativeLibDir
         val libDir = File(jre, "lib").apply { mkdirs() }
         for (name in STUB_LIBS) {
             val src = File(nativeLib, name)
@@ -224,5 +326,6 @@ class EngineAssets(private val context: Context, val root: File) {
     companion object {
         /** Android stub libs from the NDK jni layer that the JRE's AWT loads from its lib dir. */
         private val STUB_LIBS = listOf("libawt_xawt.so", "libjsound.so")
+        private val mutexes = ConcurrentHashMap<Int, Mutex>()
     }
 }

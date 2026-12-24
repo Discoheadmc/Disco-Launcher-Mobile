@@ -4,12 +4,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.TextureView
+import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -44,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,6 +69,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.annotation.Keep
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -74,6 +79,7 @@ import com.discocock.launcher.bridge.ZLNativeInvoker
 import com.discocock.launcher.data.Account
 import com.discocock.launcher.data.InstancesRepository
 import com.discocock.launcher.engine.GameRenderers
+import com.discocock.launcher.game.sdl.SdlBridge
 import com.discocock.launcher.input.GameInput
 import com.discocock.launcher.input.HardwareInput
 import com.discocock.launcher.ui.theme.DiscoAccent
@@ -85,6 +91,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.libsdl.app.SDLActivity
+import org.libsdl.app.SDLSurface
 import org.lwjgl.glfw.CallbackBridge
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -109,6 +117,10 @@ class GameActivity : ComponentActivity() {
     internal val container get() = (application as DiscoApplication).container
     internal val ui = GameUiState()
     private val hardwareInput = HardwareInput()
+
+    /** True while a Compose text dialog (chat) is open: hardware keys must reach its text field. */
+    @Volatile
+    internal var textInputOpen: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -144,7 +156,8 @@ class GameActivity : ComponentActivity() {
             override fun onCursorShapeChanged(shape: Int) = Unit
             override fun onDirectInputEnable() = Unit
             override fun accessAndroidClipboard(type: Int, data: String?): String? = null
-            override fun notifyLauncher(type: Int, action: IntArray?): Boolean = false
+            override fun notifyLauncher(type: Int, action: IntArray?): Boolean =
+                CallbackBridge.handleLauncherNotification(type, action)
         }
 
         setContent {
@@ -154,6 +167,11 @@ class GameActivity : ComponentActivity() {
         }
     }
 
+    /** SDL may ask to switch orientation while creating its window; the launcher stays landscape. */
+    override fun setRequestedOrientation(requestedOrientation: Int) {
+        super.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -161,23 +179,50 @@ class GameActivity : ComponentActivity() {
             hideSystemBars()
         } else {
             hardwareInput.reset()
+            runCatching { CallbackBridge.resetInputState() }
         }
     }
 
     override fun onPause() {
         hardwareInput.reset()
+        runCatching { CallbackBridge.resetInputState() }
         super.onPause()
     }
 
+    override fun onDestroy() {
+        runCatching { SdlBridge.reset() }
+        super.onDestroy()
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (ui.firstFrame && hardwareInput.onKeyEvent(event)) return true
+        if (ui.firstFrame && !textInputOpen && hardwareInput.onKeyEvent(event)) return true
         return super.dispatchKeyEvent(event)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        if (ui.firstFrame && hardwareInput.onMotionEvent(event, window.decorView.width, window.decorView.height)) return true
+        if (ui.firstFrame && !textInputOpen &&
+            hardwareInput.onMotionEvent(event, window.decorView.width, window.decorView.height)
+        ) return true
         return super.dispatchGenericMotionEvent(event)
     }
+
+    /**
+     * SDL3 JNI looks this instance method up on the runtime class of
+     * SDLActivity.getContext() (this activity) when the game shows a message box.
+     * Bridges to the static dialog implementation, like Zalith's VMActivity.
+     */
+    @Keep
+    fun messageboxShowMessageBox(
+        flags: Int,
+        title: String?,
+        message: String?,
+        buttonFlags: IntArray,
+        buttonIds: IntArray,
+        buttonTexts: Array<String?>,
+        colors: IntArray?,
+    ): Int = SDLActivity.messageboxShowMessageBox(
+        this, flags, title, message, buttonFlags, buttonIds, buttonTexts, colors
+    )
 
     private fun hideSystemBars() {
         val controller = WindowInsetsControllerCompat(window, window.decorView)
@@ -201,13 +246,30 @@ class GameActivity : ComponentActivity() {
                     ui.ended = true
                     return@launch
                 }
-                val account = container.accounts.activeAccount()
+                val rawAccount = container.accounts.activeAccount()
                     ?: run { container.accounts.load(); container.accounts.activeAccount() }
                     ?: run {
                         ui.status = Loc.t("Hesap yok — önce bir hesap ekle", "No account — add an account first")
                         ui.ended = true
                         return@launch
                     }
+                // Microsoft tokens expire (~24h); refresh through the stored MSA refresh token.
+                // A failed refresh (e.g. offline) falls back to the current token so single-player
+                // still launches.
+                val account = if (rawAccount.type == Account.TYPE_MICROSOFT) {
+                    val clientId = runCatching { container.settings.microsoftClientId.first() }.getOrDefault("")
+                    val refreshed = runCatching { container.microsoftAuth.refreshIfNeeded(rawAccount, clientId) }
+                        .onFailure { android.util.Log.w("DiscoAuth", "token refresh failed: ${it.message}") }
+                        .getOrNull()
+                    if (refreshed != null && refreshed != rawAccount) {
+                        runCatching { container.accounts.upsert(refreshed) }
+                        refreshed
+                    } else {
+                        rawAccount
+                    }
+                } else {
+                    rawAccount
+                }
                 // Legacy installs (before per-version library lists existed): rebuild the metadata
                 // marker from the version JSON; the files are already on disk so this is a quick pass.
                 // Loader profile id (Fabric: meta profile; Forge/NeoForge: installer-generated profile).
@@ -250,14 +312,22 @@ class GameActivity : ComponentActivity() {
                     .filter { it.isNotBlank() }
                 // Offline accounts: route authlib's session calls to the local loopback skin server.
                 val skinArgs = if (account.type == Account.TYPE_OFFLINE) {
-                    runCatching { container.skinServer.start(account) }.getOrElse { emptyList() }
+                    runCatching { container.skinServer.start(account) }
+                        .onFailure { android.util.Log.w("DiscoSkin", "skin server could not start: ${it.message}") }
+                        .getOrElse { emptyList() }
                 } else {
                     emptyList()
                 }
                 val renderer = GameRenderers.fromKey(container.settings.renderer.first())
 
                 ui.status = Loc.t("Oyun penceresi bağlanıyor…", "Connecting game window…")
+                // Prefer the latest size reported by onSurfaceTextureSizeChanged (if any).
+                val launchWidth = CallbackBridge.windowWidth.takeIf { it > 0 } ?: width
+                val launchHeight = CallbackBridge.windowHeight.takeIf { it > 0 } ?: height
                 ZLBridge.setupBridgeWindow(surface)
+                // Logical window size for SDLSurface/notifyLauncher and the GLFW bridge;
+                // ZLBridge just loaded libpojavexec, so the CallbackBridge natives exist now.
+                CallbackBridge.sendUpdateWindowSize(launchWidth, launchHeight)
 
                 val exitCode = withContext(Dispatchers.IO) {
                     runCatching {
@@ -266,8 +336,8 @@ class GameActivity : ComponentActivity() {
                             account = account,
                             info = info,
                             javaVersion = javaVersion,
-                            screenWidth = width,
-                            screenHeight = height,
+                            screenWidth = launchWidth,
+                            screenHeight = launchHeight,
                             extraJvmArgs = extraArgs + skinArgs,
                             log = { line -> ui.status = line.takeLast(140) },
                             renderer = renderer,
@@ -280,7 +350,6 @@ class GameActivity : ComponentActivity() {
                         -1
                     }
                 }
-                runCatching { container.skinServer.stop() }
                 if (exitCode != -1) {
                     ui.status = Loc.t("Oyun çıktı (kod $exitCode)", "Game exited (code $exitCode)")
                     ui.ended = true
@@ -291,6 +360,9 @@ class GameActivity : ComponentActivity() {
                     "Error: ${e.message ?: e.javaClass.simpleName}",
                 )
                 ui.ended = true
+            } finally {
+                // Always release the loopback skin server, even on cancellation/failure.
+                runCatching { container.skinServer.stop() }
             }
         }
     }
@@ -330,6 +402,13 @@ private fun GameScreen(activity: GameActivity, ui: GameUiState) {
     LaunchedEffect(ui.ended) {
         if (ui.ended) holder.releaseAll()
     }
+    // While the chat dialog is open, hardware keys belong to its text field, not the game.
+    LaunchedEffect(chatOpen) {
+        activity.textInputOpen = chatOpen
+    }
+    DisposableEffect(Unit) {
+        onDispose { activity.textInputOpen = false }
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         // Game surface
@@ -339,12 +418,44 @@ private fun GameScreen(activity: GameActivity, ui: GameUiState) {
                     isOpaque = true
                     surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                         override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                            activity.startGame(Surface(st), w, h)
+                            val surface = Surface(st)
+                            // Register the surface with the SDL3 bridge first (safe for the GLFW
+                            // path too: SDL is only loaded when the game's SDL_Init notifies us).
+                            SdlBridge.prepareSurface(activity, surface, parent as? ViewGroup, st)
+                            if (activity.ui.started) {
+                                // Surface recreated while a session is already running: push the
+                                // new size/SDL surface state instead of launching again.
+                                SdlBridge.updateSurfaceSize(w, h)
+                            } else {
+                                activity.startGame(surface, w, h)
+                            }
                         }
 
-                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) = Unit
-                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+                            SdlBridge.updateSurfaceSize(w, h)
+                        }
+
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            val nativeSurface = SDLSurface.getNativeSurface()
+                            if (SdlBridge.beginSurfaceDestroy(st, nativeSurface)) {
+                                if (SdlBridge.sdlEnabled) {
+                                    runCatching { SDLActivity.getSDLSurface()?.surfaceDestroyed() }
+                                }
+                                SdlBridge.unregisterSurface(nativeSurface)
+                            }
+                            return true
+                        }
+
                         override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                    }
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        // Forward IME visibility to SDL's IME controller (mirrors Zalith's VMActivity).
+                        setOnApplyWindowInsetsListener { v, insets ->
+                            if (SdlBridge.sdlEnabled) {
+                                SDLActivity.notifyImeVisibilityChanged(insets.isVisible(WindowInsets.Type.ime()))
+                            }
+                            v.onApplyWindowInsets(insets)
+                        }
                     }
                 }
             },
@@ -464,14 +575,18 @@ private fun LookArea(ui: GameUiState, mouseMode: Boolean, onCursor: (Offset) -> 
                     onCursor(p)
                     GameInput.cursorPos(p.x, p.y)
                     GameInput.mouseButton(GameInput.MOUSE_LEFT, true)
-                    drag(down.id) { change ->
-                        change.consume()
-                        val q = change.position
-                        cursor = q
-                        onCursor(q)
-                        GameInput.cursorPos(q.x, q.y)
+                    try {
+                        drag(down.id) { change ->
+                            change.consume()
+                            val q = change.position
+                            cursor = q
+                            onCursor(q)
+                            GameInput.cursorPos(q.x, q.y)
+                        }
+                    } finally {
+                        // Gesture cancellation (mode switch, overlay change) must not leave LMB held.
+                        GameInput.mouseButton(GameInput.MOUSE_LEFT, false)
                     }
-                    GameInput.mouseButton(GameInput.MOUSE_LEFT, false)
                 } else {
                     var c = cursor ?: Offset(w / 2f, h / 2f)
                     var lastX = down.position.x
@@ -814,6 +929,10 @@ private fun VirtualJoystick(modifier: Modifier = Modifier, onChange: (dx: Float,
     var knob by remember { mutableStateOf(Offset.Zero) }
     val baseSize = 176.dp
     val knobSize = 62.dp
+    // Leaving the composition mid-drag (e.g. controls hidden) must release WASD.
+    DisposableEffect(Unit) {
+        onDispose { onChange(0f, 0f) }
+    }
     Box(modifier.size(baseSize), contentAlignment = Alignment.Center) {
         // Translucent dark base disc (borderless, with a barely visible 1dp rim).
         Box(

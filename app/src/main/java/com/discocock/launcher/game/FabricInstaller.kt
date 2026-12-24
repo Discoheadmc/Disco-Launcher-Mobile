@@ -3,6 +3,7 @@ package com.discocock.launcher.game
 import com.discocock.launcher.net.Http
 import com.discocock.launcher.util.JsonFiles
 import com.discocock.launcher.util.LauncherPaths
+import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.NetFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -60,13 +61,13 @@ class FabricInstaller(
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val baseInfo = installer.installedInfo(mcVersion)
-                ?: throw IOException("Önce ana sürüm ($mcVersion) kurulmalı")
+                ?: throw IOException(Loc.t("Önce ana sürüm ($mcVersion) kurulmalı", "Install the base version ($mcVersion) first"))
 
             val loader = loaderVersion?.takeIf { it.isNotBlank() }
                 ?: latestLoaderVersion(mcVersion)
-                ?: throw IOException("$mcVersion için Fabric yükleyici bulunamadı")
+                ?: throw IOException(Loc.t("$mcVersion için Fabric yükleyici bulunamadı", "No Fabric loader found for $mcVersion"))
 
-            onProgress("Fabric profili alınıyor")
+            onProgress(Loc.t("Fabric profili alınıyor", "Fetching Fabric profile"))
             val profile = json.parseToJsonElement(
                 get("$META_BASE/v2/versions/loader/$mcVersion/$loader/profile/json"),
             ).jsonObject
@@ -91,9 +92,9 @@ class FabricInstaller(
                 done++
                 val dest = File(libRoot, path)
                 if (!dest.canonicalPath.startsWith(libRootPath)) {
-                    throw IOException("Fabric kütüphanesi hedef dışına çıkıyor: $name")
+                    throw IOException(Loc.t("Fabric kütüphanesi hedef dışına çıkıyor: $name", "Fabric library path escapes target: $name"))
                 }
-                onProgress("Fabric kütüphaneleri $done/${libraries.size}")
+                onProgress(Loc.t("Fabric kütüphaneleri $done/${libraries.size}", "Fabric libraries $done/${libraries.size}"))
                 if (dest.exists() && dest.length() > 0L) continue
                 val base = obj["url"]?.jsonPrimitive?.contentOrNull
                     ?.takeIf { it.isNotBlank() }
@@ -114,10 +115,13 @@ class FabricInstaller(
                     libraries = baseInfo.libraries + profileLibPaths,
                 ),
             )
-            onProgress("Fabric $loader hazır")
+            onProgress(Loc.t("Fabric $loader hazır", "Fabric $loader ready"))
             Result.success(loader)
+        } catch (e: CancellationException) {
+            onProgress(Loc.t("İndirme durduruldu", "Download stopped"))
+            throw e
         } catch (e: Exception) {
-            val message = if (e is CancellationException) "İndirme durduruldu" else (e.message ?: "Fabric kurulumu başarısız")
+            val message = e.message ?: Loc.t("Fabric kurulumu başarısız", "Fabric installation failed")
             onProgress(message)
             Result.failure(e)
         }
@@ -148,7 +152,7 @@ class FabricInstaller(
         val request = Request.Builder().url(url).header("User-Agent", Http.USER_AGENT).build()
         Http.client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
-            return response.body?.string() ?: throw IOException("Boş yanıt: $url")
+            return response.body?.string() ?: throw IOException(Loc.t("Boş yanıt: $url", "Empty response: $url"))
         }
     }
 

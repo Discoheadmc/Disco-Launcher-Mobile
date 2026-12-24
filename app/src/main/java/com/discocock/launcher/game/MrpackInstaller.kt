@@ -1,5 +1,6 @@
 package com.discocock.launcher.game
 
+import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.NetFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +42,12 @@ class MrpackInstaller {
         try {
             ZipFile(mrpack).use { zip ->
                 val indexEntry = zip.getEntry("modrinth.index.json")
-                    ?: throw IOException("modrinth.index.json yok — geçerli bir .mrpack değil")
+                    ?: throw IOException(
+                        Loc.t(
+                            "modrinth.index.json yok — geçerli bir .mrpack değil",
+                            "modrinth.index.json missing — not a valid .mrpack",
+                        ),
+                    )
                 val index = json.parseToJsonElement(
                     zip.getInputStream(indexEntry).bufferedReader().readText(),
                 ).jsonObject
@@ -52,6 +58,7 @@ class MrpackInstaller {
                     .toList()
                 val total = overrideEntries.size + downloadFiles.size
                 var step = 0
+                val instancePrefix = instanceDir.canonicalPath + File.separator
 
                 // 1. overrides/ -> instance dir
                 for (entry in overrideEntries) {
@@ -61,8 +68,8 @@ class MrpackInstaller {
                     }
                     val relative = entry.name.removePrefix("overrides/")
                     val out = File(instanceDir, relative)
-                    if (!out.canonicalPath.startsWith(instanceDir.canonicalPath)) {
-                        throw IOException("Override hedef dışına çıkıyor: ${entry.name}")
+                    if (!out.canonicalPath.startsWith(instancePrefix)) {
+                        throw IOException(Loc.t("Override hedef dışına çıkıyor: ${entry.name}", "Override escapes target: ${entry.name}"))
                     }
                     out.parentFile?.mkdirs()
                     out.outputStream().use { zip.getInputStream(entry).copyTo(it) }
@@ -76,22 +83,25 @@ class MrpackInstaller {
                     val url = obj["downloads"]?.jsonArray
                         ?.firstOrNull()?.jsonPrimitive?.content
                     if (url.isNullOrBlank()) continue
-                    _progress.value = MrpackProgress.Working("Modlar", step, total)
+                    _progress.value = MrpackProgress.Working(Loc.t("Modlar", "Mods"), step, total)
                     val out = File(instanceDir, path)
-                    if (!out.canonicalPath.startsWith(instanceDir.canonicalPath)) {
-                        throw IOException("Mod yolu hedef dışına çıkıyor: $path")
+                    if (!out.canonicalPath.startsWith(instancePrefix)) {
+                        throw IOException(Loc.t("Mod yolu hedef dışına çıkıyor: $path", "Mod path escapes target: $path"))
                     }
                     out.parentFile?.mkdirs()
                     NetFiles.download(url, out)
                 }
 
                 val count = step
-                _progress.value = MrpackProgress.Done("$count dosya kuruldu")
+                _progress.value = MrpackProgress.Done(Loc.t("$count dosya kuruldu", "$count files installed"))
                 Result.success(count)
             }
+        } catch (e: CancellationException) {
+            _progress.value = MrpackProgress.Failed(Loc.t("Kurulum durduruldu", "Installation stopped"))
+            throw e
         } catch (e: Exception) {
             _progress.value = MrpackProgress.Failed(
-                if (e is CancellationException) "Kurulum durduruldu" else (e.message ?: "Kurulum başarısız"),
+                e.message ?: Loc.t("Kurulum başarısız", "Installation failed"),
             )
             Result.failure(e)
         }

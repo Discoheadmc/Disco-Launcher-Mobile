@@ -1,6 +1,7 @@
 package com.discocock.launcher.game
 
 import com.discocock.launcher.util.LauncherPaths
+import com.discocock.launcher.util.Loc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +31,7 @@ class GameLauncher(@Suppress("unused") private val paths: LauncherPaths) {
 
     suspend fun launch(spec: GameLaunchSpec): LaunchState = withContext(Dispatchers.IO) {
         if (process?.isAlive == true) {
-            return@withContext fail("Oyun zaten çalışıyor")
+            return@withContext fail(Loc.t("Oyun zaten çalışıyor", "Game is already running"))
         }
         synchronized(logLines) { logLines.clear() }
         try {
@@ -58,7 +59,7 @@ class GameLauncher(@Suppress("unused") private val paths: LauncherPaths) {
 
             LaunchState.Running(emptyList())
         } catch (e: Exception) {
-            fail(e.message ?: "Oyun başlatılamadı")
+            fail(e.message ?: Loc.t("Oyun başlatılamadı", "Could not launch game"))
         }
     }
 

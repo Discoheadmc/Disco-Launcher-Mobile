@@ -3,6 +3,7 @@ package com.discocock.launcher.data
 import android.content.Context
 import com.discocock.launcher.util.JsonFiles
 import com.discocock.launcher.util.LauncherPaths
+import com.discocock.launcher.util.Loc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,7 +57,7 @@ class InstancesRepository(private val context: Context, private val paths: Launc
     suspend fun create(name: String, versionId: String, memoryMb: Int): Result<Instance> {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Instance adı boş olamaz"))
+            return Result.failure(IllegalArgumentException(Loc.t("Instance adı boş olamaz", "Instance name cannot be empty")))
         }
         val instance = Instance(
             id = "inst-" + System.currentTimeMillis().toString(36),
@@ -106,13 +107,18 @@ class InstancesRepository(private val context: Context, private val paths: Launc
      * so a version cancelled halfway is never treated as installed.
      */
     fun isInstalled(instance: Instance): Boolean {
-        if (instance.loaderVersion.isNotBlank()) {
-            loaderProfileId(instance)?.let { profileId ->
-                if (!File(File(paths.versionsDir, profileId), "disco-version.json").exists()) return false
-            }
-        }
         val dir = File(paths.versionsDir, instance.versionId)
-        return File(dir, "disco-version.json").exists() && File(dir, instance.versionId + ".jar").exists()
+        val parentReady = File(dir, "disco-version.json").exists() && File(dir, instance.versionId + ".jar").exists()
+        if (!parentReady) return false
+        val loader = instance.loader.trim().lowercase()
+        if (loader == LOADER_FABRIC || loader == LOADER_FORGE || loader == LOADER_NEOFORGE) {
+            // A loader was requested: the instance only counts as installed once the
+            // loader profile marker exists (failed/partial loader installs stay retryable).
+            if (instance.loaderVersion.isBlank()) return false
+            val profileId = loaderProfileId(instance) ?: return false
+            return File(File(paths.versionsDir, profileId), "disco-version.json").exists()
+        }
+        return true
     }
 
     /**
@@ -123,7 +129,7 @@ class InstancesRepository(private val context: Context, private val paths: Launc
     private fun loaderProfileId(instance: Instance): String? {
         val version = instance.versionId
         val loaderVersion = instance.loaderVersion
-        return when (instance.loader) {
+        return when (instance.loader.trim().lowercase()) {
             LOADER_FABRIC -> "fabric-loader-$loaderVersion-$version"
             LOADER_FORGE -> when {
                 loaderVersion.startsWith("$version-forge-") -> loaderVersion

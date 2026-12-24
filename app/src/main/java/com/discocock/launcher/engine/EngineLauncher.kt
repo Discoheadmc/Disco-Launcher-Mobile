@@ -106,6 +106,13 @@ class EngineLauncher(
             "SDL_OPENGL_LIBRARY" to renderer.library,
         )
         env.putAll(renderer.env)
+        // SDL3 (MC 26.x): the EGL backend loads SDL_EGL_LIBRARY when set. Only
+        // MobileGlues ships its own EGL implementation (Zalith sets POJAVEXEC_EGL /
+        // SDL_EGL_LIBRARY to libmobileglues.so; GL4ES/Krypton use the system libEGL).
+        if (javaVersion >= 25 && renderer == GameRenderer.MOBILE_GLUES) {
+            env["POJAVEXEC_EGL"] = renderer.library
+            env["SDL_EGL_LIBRARY"] = "$nativeLib/${renderer.library}"
+        }
         // Dalvik bridges read by the native layer (flite/exit hooks attach back to ART).
         runCatching { env["DALVIK_JAVAVM"] = ZLBridge.getJavaVMPointer().toString() }
         runCatching { env["DALVIK_APPLICATION"] = ZLBridge.jObjectToString(context.applicationContext) }
@@ -429,11 +436,14 @@ class EngineLauncher(
             // Mirrors the 26.x version manifest JVM arguments: JDK 25 restricted native
             // access (FFM in oshi-core-ffm, JNA), jdk.internal.misc exports and the
             // native library path (26.2+ replaced it with ${natives_directory}/java).
+            // SDL3 (org.lwjgl.sdl.SDLInit) notifies Dalvik via CallbackBridge at SDL_Init.
             args += listOf(
                 "-XX:StackShadowPages=32",
                 "--enable-native-access=ALL-UNNAMED",
                 "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
                 "-Djava.library.path=$nativeLib:$lwjglNatives",
+                "-Djna.tmpdir=${cache.absolutePath}",
+                "-Dorg.lwjgl.system.SharedLibraryExtractPath=${cache.absolutePath}",
             )
         }
         args += extra

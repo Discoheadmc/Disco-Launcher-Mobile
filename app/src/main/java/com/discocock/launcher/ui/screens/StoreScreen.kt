@@ -1,9 +1,10 @@
 package com.discocock.launcher.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.game.MrpackInstaller
@@ -197,6 +199,7 @@ fun StoreScreen() {
                     project = project,
                     onClick = {
                         selectedProject = project
+                        projectVersions = emptyList()
                         scope.launch {
                             versionsLoading = true
                             val result = runCatching { container.modrinth.versions(project.id) }
@@ -210,59 +213,67 @@ fun StoreScreen() {
         }
     }
 
-    selectedProject?.let { project ->
-        AlertDialog(
+    // Custom dialogs (like ModsDialog) so the fixed-height card always fits a 384dp-tall
+    // landscape screen; the version / instance lists scroll inside the card.
+    if (selectedProject != null && installTarget == null) {
+        val project = selectedProject!!
+        Dialog(
             onDismissRequest = { selectedProject = null },
-            title = { Text(project.title) },
-            text = {
-                Column {
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val cardHeight = minOf(maxHeight * 0.94f, 560.dp)
+                Column(
+                    Modifier
+                        .width(minOf(maxWidth * 0.86f, 720.dp))
+                        .height(cardHeight)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF141824))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        ProjectIcon(project.iconUrl, project.title, 48.dp)
+                        ProjectIcon(project.iconUrl, project.title, 42.dp)
                         Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(project.slug, style = MaterialTheme.typography.bodySmall)
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                t("${formatCount(project.downloads)} indirme", "${formatCount(project.downloads)} downloads"),
-                                style = MaterialTheme.typography.labelSmall,
+                                project.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                project.slug + " · " + t(
+                                    "${formatCount(project.downloads)} indirme",
+                                    "${formatCount(project.downloads)} downloads",
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        IconButton(onClick = { selectedProject = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = t("Kapat", "Close"))
+                        }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text(project.description, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        project.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Spacer(Modifier.height(8.dp))
                     if (versionsLoading) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(t("Sürümler yükleniyor…", "Loading versions…"), style = MaterialTheme.typography.bodySmall)
                         }
-                    }
-                    LazyColumn(modifier = Modifier.height(200.dp)) {
-                        items(projectVersions, key = { it.id }) { version ->
-                            val primaryFile = version.files.firstOrNull { it.primary }
-                                ?: version.files.firstOrNull()
-                            Row(
-                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(version.versionNumber, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "MC " + version.gameVersions.take(3).joinToString(", "),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                GlassChip(
-                                    t("Kur", "Install"),
-                                    selected = primaryFile != null && instances.isNotEmpty(),
-                                    onClick = {
-                                        if (primaryFile != null && instances.isNotEmpty()) installTarget = version
-                                    },
-                                )
-                            }
-                        }
+                        Spacer(Modifier.height(4.dp))
                     }
                     if (instances.isEmpty()) {
                         Text(
@@ -273,94 +284,167 @@ fun StoreScreen() {
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
+                        Spacer(Modifier.height(4.dp))
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { selectedProject = null }) { Text(t("Kapat", "Close")) }
-            },
-        )
-    }
-
-    installTarget?.let { version ->
-        AlertDialog(
-            onDismissRequest = { installTarget = null },
-            title = { Text(t("Hangi instance'a kurulsun?", "Install to which instance?")) },
-            text = {
-                Column {
-                    if (instances.isEmpty()) {
-                        Text(t("Instance yok.", "No instances."), color = MaterialTheme.colorScheme.error)
-                    }
-                    instances.forEach { instance ->
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                            shape = GlassShapeSmall,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                horizontal = 14.dp, vertical = 12.dp,
-                            ),
-                            onClick = {
-                                val file = version.files.firstOrNull { it.primary }
-                                    ?: version.files.firstOrNull()
-                                if (file != null) {
-                                    installTarget = null
-                                    selectedProject = null
-                                    scope.launch {
-                                        try {
-                                            val dest = File(
-                                                File(container.instances.instanceDir(instance), "modpacks"),
-                                                file.filename,
-                                            )
-                                            NetFiles.download(file.url, dest)
-                                            // Kurulum arka planda sürer; ekrandan ayrılsan da devam eder
-                                            container.downloads.installModpack(
-                                                dest,
-                                                container.instances.instanceDir(instance),
-                                                instance.name,
-                                            )
-                                        } catch (e: Exception) {
-                                            error = Loc.t("İndirme hatası: ${e.message}", "Download error: ${e.message}")
-                                        }
-                                    }
-                                }
-                            },
+                    if (projectVersions.isEmpty() && !versionsLoading) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Text(
+                                t("Bu mod paketi için sürüm bulunamadı.", "No versions found for this modpack."),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier
-                                        .size(30.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(
-                                            Brush.linearGradient(
-                                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary),
-                                            ),
-                                        ),
-                                    contentAlignment = Alignment.Center,
+                            items(projectVersions, key = { it.id }) { version ->
+                                val primaryFile = version.files.firstOrNull { it.primary }
+                                    ?: version.files.firstOrNull()
+                                val canInstall = primaryFile != null && instances.isNotEmpty()
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        instance.name.firstOrNull()?.uppercase() ?: "M",
-                                        color = OnAccent,
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                }
-                                Spacer(Modifier.width(10.dp))
-                                Column {
-                                    Text(instance.name, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "Minecraft ${instance.versionId}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            version.versionNumber,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            "MC " + version.gameVersions.take(3).joinToString(", "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    GlassChip(
+                                        t("Kur", "Install"),
+                                        selected = canInstall,
+                                        onClick = if (canInstall) ({ installTarget = version }) else null,
                                     )
                                 }
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { installTarget = null }) { Text(t("İptal", "Cancel")) }
-            },
-        )
+            }
+        }
+    }
+
+    installTarget?.let { version ->
+        Dialog(
+            onDismissRequest = { installTarget = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val cardHeight = minOf(maxHeight * 0.94f, 520.dp)
+                Column(
+                    Modifier
+                        .width(minOf(maxWidth * 0.82f, 480.dp))
+                        .height(cardHeight)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(Color(0xFF141824))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                        .padding(horizontal = 22.dp, vertical = 14.dp),
+                ) {
+                    Text(
+                        t("Hangi instance'a kurulsun?", "Install to which instance?"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    if (instances.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                            Text(t("Instance yok.", "No instances."), color = MaterialTheme.colorScheme.error)
+                        }
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                        ) {
+                            items(instances, key = { it.id }) { instance ->
+                                GlassCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = GlassShapeSmall,
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                        horizontal = 14.dp, vertical = 10.dp,
+                                    ),
+                                    onClick = {
+                                        val file = version.files.firstOrNull { it.primary }
+                                            ?: version.files.firstOrNull()
+                                        if (file != null) {
+                                            installTarget = null
+                                            selectedProject = null
+                                            // Download + install run in the app-scoped DownloadManager so
+                                            // leaving the Store screen does not cancel the download.
+                                            container.downloads.installModpackFromUrl(
+                                                file.url,
+                                                file.filename,
+                                                container.instances.instanceDir(instance),
+                                                instance.name,
+                                            )
+                                        }
+                                    },
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(
+                                            Modifier
+                                                .size(30.dp)
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary),
+                                                    ),
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                instance.name.firstOrNull()?.uppercase() ?: "M",
+                                                color = OnAccent,
+                                                fontWeight = FontWeight.Bold,
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                instance.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                "Minecraft ${instance.versionId}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = { installTarget = null }) { Text(t("İptal", "Cancel")) }
+                    }
+                }
+            }
+        }
     }
 }
 

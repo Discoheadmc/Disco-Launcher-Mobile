@@ -1,5 +1,6 @@
 package com.discocock.launcher.net
 
+import com.discocock.launcher.util.Loc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -60,7 +61,7 @@ class MojangApi {
         val request = Request.Builder().url(url).header("User-Agent", Http.USER_AGENT).build()
         Http.client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
-            return response.body?.string() ?: throw IOException("Boş yanıt: $url")
+            return response.body?.string() ?: throw IOException(Loc.t("Boş yanıt: $url", "Empty response: $url"))
         }
     }
 

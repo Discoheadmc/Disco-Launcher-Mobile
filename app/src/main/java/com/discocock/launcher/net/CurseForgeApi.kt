@@ -1,6 +1,7 @@
 package com.discocock.launcher.net
 
 import com.discocock.launcher.data.SettingsRepository
+import com.discocock.launcher.util.Loc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -129,7 +130,12 @@ class CurseForgeApi(private val settings: SettingsRepository) {
     private suspend fun requireApiKey(): String {
         val key = settings.curseForgeApiKey.first().trim()
         if (key.isBlank()) {
-            throw IOException("CurseForge API anahtarı Ayarlar'da girilmeli")
+            throw IOException(
+                Loc.t(
+                    "CurseForge API anahtarı Ayarlar'da girilmeli",
+                    "CurseForge API key must be entered in Settings",
+                ),
+            )
         }
         return key
     }
@@ -148,7 +154,7 @@ class CurseForgeApi(private val settings: SettingsRepository) {
                     "CurseForge HTTP ${response.code}" + if (detail.isNotBlank()) ": $detail" else "",
                 )
             }
-            return response.body?.string() ?: throw IOException("Boş yanıt: $url")
+            return response.body?.string() ?: throw IOException(Loc.t("Boş yanıt: $url", "Empty response: $url"))
         }
     }
 

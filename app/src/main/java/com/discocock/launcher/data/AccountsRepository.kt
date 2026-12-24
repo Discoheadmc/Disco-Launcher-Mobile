@@ -2,6 +2,7 @@ package com.discocock.launcher.data
 
 import android.content.Context
 import com.discocock.launcher.util.JsonFiles
+import com.discocock.launcher.util.Loc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +37,7 @@ private data class AccountStore(
 )
 
 /** JSON-file-backed account store: offline + Microsoft, like the desktop launcher. */
-class AccountsRepository(context: Context) {
+class AccountsRepository(context: Context, private val onRemoved: (String) -> Unit = {}) {
 
     private val file = File(context.filesDir, "accounts.json")
     private val mutex = Mutex()
@@ -60,7 +61,7 @@ class AccountsRepository(context: Context) {
     suspend fun addOffline(username: String): Result<Account> {
         val name = username.trim()
         if (name.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Kullanıcı adı boş olamaz"))
+            return Result.failure(IllegalArgumentException(Loc.t("Kullanıcı adı boş olamaz", "Username cannot be empty")))
         }
         // Deterministic offline UUID, exactly like a vanilla offline-mode server.
         val uuid = UUID.nameUUIDFromBytes("OfflinePlayer:$name".toByteArray()).toString()
@@ -92,6 +93,7 @@ class AccountsRepository(context: Context) {
                 val next = current.copy(accounts = current.accounts.filterNot { it.id == id })
                 JsonFiles.write(file, next)
                 _accounts.value = next.accounts
+                runCatching { onRemoved(id) }
                 if (current.activeId == id) {
                     setActiveLocked(next, next.accounts.firstOrNull()?.id)
                 }

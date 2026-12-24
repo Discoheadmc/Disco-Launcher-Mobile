@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,8 +30,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,7 +116,11 @@ fun GlassCard(
     Column(base.padding(contentPadding), content = content)
 }
 
-/** Primary call-to-action: accent → violet gradient pill with dark text. */
+/**
+ * Primary call-to-action: accent → violet gradient pill with dark text.
+ * [color] overrides the accent (used by the custom "launch button color" setting);
+ * [horizontalPadding], [iconSize] and [iconSpacing] let compact card buttons stay readable.
+ */
 @Composable
 fun GradientButton(
     text: String,
@@ -121,26 +129,40 @@ fun GradientButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     height: Dp = 46.dp,
+    color: Color = Color.Unspecified,
+    horizontalPadding: Dp = 22.dp,
+    iconSize: Dp? = null,
+    iconSpacing: Dp = 8.dp,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val brush = if (enabled) {
-        Brush.horizontalGradient(listOf(accent, DiscoViolet))
-    } else {
-        Brush.horizontalGradient(listOf(Color(0xFF2A3046), Color(0xFF2A3046)))
+    val custom = color != Color.Unspecified
+    val brush = when {
+        !enabled -> Brush.horizontalGradient(listOf(Color(0xFF2A3046), Color(0xFF2A3046)))
+        custom -> Brush.horizontalGradient(listOf(color, color))
+        else -> Brush.horizontalGradient(listOf(accent, DiscoViolet))
     }
-    val contentColor = if (enabled) OnAccent else Color(0xFF6B7388)
+    val contentColor = when {
+        !enabled -> Color(0xFF6B7388)
+        custom -> if (color.luminance() > 0.45f) OnAccent else Color.White
+        else -> OnAccent
+    }
     Box(
         modifier
-            .height(height)
+            .height(height.coerceAtLeast(40.dp))
             .clip(GlassShapeSmall)
             .background(brush)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 22.dp),
+            .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(iconSpacing)) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = contentColor)
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = if (iconSize != null) Modifier.size(iconSize) else Modifier,
+                )
             }
             Text(
                 text,
@@ -148,6 +170,8 @@ fun GradientButton(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -162,19 +186,27 @@ fun GlassButton(
     icon: ImageVector? = null,
     enabled: Boolean = true,
     height: Dp = 46.dp,
+    horizontalPadding: Dp = 20.dp,
+    iconSize: Dp? = null,
+    iconSpacing: Dp = 8.dp,
 ) {
     Row(
         modifier
-            .height(height)
+            .height(height.coerceAtLeast(40.dp))
             .glass(GlassShapeSmall)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = horizontalPadding),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(iconSpacing, Alignment.CenterHorizontally),
     ) {
         val tint = if (enabled) DiscoOnSurface else Color(0xFF6B7388)
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = tint)
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = if (iconSize != null) Modifier.size(iconSize) else Modifier,
+            )
         }
         Text(
             text,
@@ -182,6 +214,8 @@ fun GlassButton(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -202,14 +236,23 @@ fun GlassChip(
     }
     val borderColor = if (selected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f)
     var m = modifier.clip(shape).background(bg).border(1.dp, borderColor, shape)
-    if (onClick != null) m = m.clickable(onClick = onClick)
-    Text(
-        text,
-        modifier = m.padding(horizontal = 14.dp, vertical = 7.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = if (selected) Color.White else DiscoOnSurfaceMuted,
-        maxLines = 1,
-    )
+    if (onClick != null) {
+        // Clickable chips are interactive controls: keep a >= 40dp touch target.
+        m = m.clickable(onClick = onClick).heightIn(min = 40.dp)
+    }
+    Box(
+        m.padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) Color.White else DiscoOnSurfaceMuted,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 /** Uppercase, letter-spaced section eyebrow. */
@@ -223,6 +266,8 @@ fun Eyebrow(text: String, modifier: Modifier = Modifier) {
             fontWeight = FontWeight.SemiBold,
         ),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
     )
 }
 

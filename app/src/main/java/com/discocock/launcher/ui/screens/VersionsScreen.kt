@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.game.GameInstaller
 import com.discocock.launcher.net.ManifestVersion
+import com.discocock.launcher.ui.components.GlassButton
 import com.discocock.launcher.ui.components.GlassChip
 import com.discocock.launcher.ui.components.GlassShapeSmall
 import com.discocock.launcher.ui.components.glass
@@ -58,9 +60,11 @@ fun VersionsScreen() {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var filter by remember { mutableStateOf("release") }
+    var reloadTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reloadTick) {
         loading = true
+        error = null
         val result = runCatching { container.mojang.versionManifest() }
         versions = result.getOrDefault(emptyList())
         error = result.exceptionOrNull()?.message
@@ -113,7 +117,21 @@ fun VersionsScreen() {
             Spacer(Modifier.height(10.dp))
         }
         error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassButton(
+                    text = t("Tekrar dene", "Retry"),
+                    onClick = { reloadTick++ },
+                    height = 40.dp,
+                )
+            }
             Spacer(Modifier.height(8.dp))
         }
 

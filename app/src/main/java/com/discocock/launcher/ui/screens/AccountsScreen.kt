@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.data.Account
@@ -54,6 +57,7 @@ import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.t
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountsScreen() {
     val context = LocalContext.current
@@ -76,7 +80,12 @@ fun AccountsScreen() {
             .padding(top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        // FlowRow so the two actions wrap instead of clipping on narrow widths.
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             GradientButton(
                 text = t("Çevrimdışı Hesap", "Offline Account"),
                 icon = Icons.Rounded.Add,
@@ -102,6 +111,8 @@ fun AccountsScreen() {
                 t("Bağlı: ${accounts.size}", "Linked: ${accounts.size}"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
             )
         }
 
@@ -177,6 +188,8 @@ private fun AccountCard(account: Account, active: Boolean, onSelect: () -> Unit,
                     account.username,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     if (account.type == Account.TYPE_MICROSOFT) t("Microsoft hesabı", "Microsoft account")
@@ -255,7 +268,15 @@ private fun MicrosoftLoginDialog(onDismiss: () -> Unit) {
         val code = deviceCode ?: return@LaunchedEffect
         if (!polling) return@LaunchedEffect
         while (polling && !done) {
-            when (val result = container.microsoftAuth.pollDeviceCode(clientId, code)) {
+            val result = try {
+                container.microsoftAuth.pollDeviceCode(clientId, code)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Never let a transient poll failure crash the whole launcher.
+                DevicePollResult.Error(e.message ?: Loc.t("Bağlantı hatası", "Connection error"))
+            }
+            when (result) {
                 is DevicePollResult.Pending -> {
                     waiting = true
                     kotlinx.coroutines.delay(3000)

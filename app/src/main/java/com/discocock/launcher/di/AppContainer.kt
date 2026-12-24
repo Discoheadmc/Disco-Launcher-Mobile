@@ -30,8 +30,8 @@ class AppContainer(val appContext: Context) {
     val paths = LauncherPaths(appContext)
 
     val settings = SettingsRepository(appContext)
-    val accounts = AccountsRepository(appContext)
     val skins = SkinsRepository(paths)
+    val accounts = AccountsRepository(appContext) { id -> skins.removeAccount(id) }
     val skinServer = SkinServer(skins)
     val instances = InstancesRepository(appContext, paths)
     val transfer = InstanceTransfer(paths, instances)

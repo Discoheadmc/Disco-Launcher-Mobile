@@ -5,7 +5,8 @@ import org.lwjgl.glfw.CallbackBridge
 /**
  * Input bridge for the in-process game: forwards touch/HUD events to the
  * LWJGL-Android GLFW layer through libpojavexec's registered native methods
- * (see input_bridge_v3.c). Key codes are GLFW key codes.
+ * (see input_bridge_v3.c), and to SDL3 when the SDL render path is active
+ * (see [CallbackBridge]). Key codes are GLFW key codes.
  */
 object GameInput {
 
@@ -32,23 +33,23 @@ object GameInput {
     const val MOUSE_MIDDLE = 2
 
     fun cursorPos(x: Float, y: Float) {
-        runCatching { CallbackBridge.nativeSendCursorPos(x, y) }
+        runCatching { CallbackBridge.sendCursorPos(x, y) }
     }
 
     fun mouseButton(button: Int, pressed: Boolean) {
-        runCatching { CallbackBridge.nativeSendMouseButton(button, if (pressed) 1 else 0, 0) }
+        runCatching { CallbackBridge.sendMouseButton(button, pressed) }
     }
 
     fun key(code: Int, pressed: Boolean) {
-        runCatching { CallbackBridge.nativeSendKey(code, 0, if (pressed) 1 else 0, 0) }
+        runCatching { CallbackBridge.sendKeyPress(code, 0, 0, pressed) }
     }
 
     fun char(codePoint: Int) {
-        runCatching { CallbackBridge.nativeSendChar(codePoint.toChar()) }
+        runCatching { CallbackBridge.sendChar(codePoint.toChar()) }
     }
 
     fun scroll(dx: Double, dy: Double) {
-        runCatching { CallbackBridge.nativeSendScroll(dx, dy) }
+        runCatching { CallbackBridge.sendScroll(dx, dy) }
     }
 
     fun fps(): Int = runCatching { CallbackBridge.getCurrentFps() }.getOrDefault(0)

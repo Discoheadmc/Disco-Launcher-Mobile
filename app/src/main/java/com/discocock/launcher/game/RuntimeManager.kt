@@ -3,6 +3,7 @@ package com.discocock.launcher.game
 import android.os.Build
 import com.discocock.launcher.util.JsonFiles
 import com.discocock.launcher.util.LauncherPaths
+import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.NetFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -111,24 +112,36 @@ class RuntimeManager(private val paths: LauncherPaths) {
         onProgress: (stage: String, downloaded: Long, total: Long) -> Unit = { _, _, _ -> },
     ): Result<InstalledRuntime> = withContext(Dispatchers.IO) {
         try {
-            _progress.value = RuntimeProgress.Working("İndiriliyor", 0, 0)
+            _progress.value = RuntimeProgress.Working(Loc.t("İndiriliyor", "Downloading"), 0, 0)
             val archive = File(paths.runtimesDir, "tmp-${System.currentTimeMillis()}.pkg")
             NetFiles.download(entry.url, archive) { downloaded, total ->
-                onProgress("İndiriliyor", downloaded, total)
-                _progress.value = RuntimeProgress.Working("İndiriliyor", downloaded, total)
+                val stage = Loc.t("İndiriliyor", "Downloading")
+                onProgress(stage, downloaded, total)
+                _progress.value = RuntimeProgress.Working(stage, downloaded, total)
             }
             val target = File(paths.runtimesDir, entry.name)
+            if (!isSafeName(entry.name) || !isInside(paths.runtimesDir, target)) {
+                throw IOException(
+                    Loc.t("Geçersiz runtime adı: ${entry.name}", "Invalid runtime name: ${entry.name}"),
+                )
+            }
             target.deleteRecursively()
             target.mkdirs()
-            _progress.value = RuntimeProgress.Working("Ayıklanıyor", 0, 1)
-            onProgress("Ayıklanıyor", 0, 1)
+            val extractStage = Loc.t("Ayıklanıyor", "Extracting")
+            _progress.value = RuntimeProgress.Working(extractStage, 0, 1)
+            onProgress(extractStage, 0, 1)
             when {
                 entry.url.endsWith(".zip", ignoreCase = true) ->
                     NetFiles.unzip(archive, target)
                 entry.url.endsWith(".tar.xz", ignoreCase = true) ||
                     entry.url.endsWith(".txz", ignoreCase = true) ->
                     untarXz(archive, target)
-                else -> throw IOException("Desteklenmeyen arşiv türü: ${entry.url.substringAfterLast('/')}")
+                else -> throw IOException(
+                    Loc.t(
+                        "Desteklenmeyen arşiv türü: ${entry.url.substringAfterLast('/')}",
+                        "Unsupported archive type: ${entry.url.substringAfterLast('/')}",
+                    ),
+                )
             }
             archive.delete()
 
@@ -144,11 +157,14 @@ class RuntimeManager(private val paths: LauncherPaths) {
                 JsonFiles.write(storeFile, next)
                 _runtimes.value = next.runtimes
             }
-            _progress.value = RuntimeProgress.Done("${entry.name} kuruldu")
+            _progress.value = RuntimeProgress.Done(Loc.t("${entry.name} kuruldu", "Installed ${entry.name}"))
             Result.success(runtime)
+        } catch (e: CancellationException) {
+            _progress.value = RuntimeProgress.Failed(Loc.t("İndirme durduruldu", "Download stopped"))
+            throw e
         } catch (e: Exception) {
             _progress.value = RuntimeProgress.Failed(
-                if (e is CancellationException) "İndirme durduruldu" else (e.message ?: "Runtime kurulumu başarısız"),
+                e.message ?: Loc.t("Runtime kurulumu başarısız", "Runtime installation failed"),
             )
             Result.failure(e)
         }
@@ -165,7 +181,12 @@ class RuntimeManager(private val paths: LauncherPaths) {
             if (existing != null) return@withContext Result.success(existing)
             val entry = recommendedEntryForDevice()
                 ?: return@withContext Result.failure(
-                    IllegalStateException("Cihaz mimarisi için otomatik JRE paketi bulunamadı — Runtime ekranından elle kur"),
+                    IllegalStateException(
+                        Loc.t(
+                            "Cihaz mimarisi için otomatik JRE paketi bulunamadı — Runtime ekranından elle kur",
+                            "No automatic JRE package found for this device architecture — install one manually from the Runtime screen",
+                        ),
+                    ),
                 )
             install(entry)
         }
@@ -183,8 +204,11 @@ class RuntimeManager(private val paths: LauncherPaths) {
     }
 
     suspend fun remove(name: String) {
+        if (!isSafeName(name)) return
+        val target = File(paths.runtimesDir, name)
+        if (!isInside(paths.runtimesDir, target)) return
         withContext(Dispatchers.IO) {
-            File(paths.runtimesDir, name).deleteRecursively()
+            target.deleteRecursively()
             mutex.withLock {
                 val current = JsonFiles.read(storeFile, RuntimeStore())
                 val next = RuntimeStore(current.runtimes.filterNot { it.name == name })
@@ -192,6 +216,17 @@ class RuntimeManager(private val paths: LauncherPaths) {
                 _runtimes.value = next.runtimes
             }
         }
+    }
+
+    /** Runtime names double as directory names: restrict to a safe single path segment. */
+    private fun isSafeName(name: String): Boolean {
+        val n = name.trim()
+        return n.isNotEmpty() && n.length <= 64 && n != "." && n != ".." && n.matches(SAFE_NAME)
+    }
+
+    private fun isInside(root: File, candidate: File): Boolean {
+        val prefix = root.canonicalPath + File.separator
+        return candidate.canonicalPath.startsWith(prefix)
     }
 
     /**
@@ -207,20 +242,31 @@ class RuntimeManager(private val paths: LauncherPaths) {
     }
 
     fun javaBinaryFile(runtime: InstalledRuntime): File {
-        val file = File(File(paths.runtimesDir, runtime.dirName), runtime.javaBinary)
+        val root = File(paths.runtimesDir, runtime.dirName)
+        val candidate = File(root, runtime.javaBinary)
+        val file = if (runtime.dirName == runtime.name && isInside(paths.runtimesDir, root) &&
+            runtime.javaBinary.isNotBlank() && isInside(root, candidate)
+        ) {
+            candidate
+        } else {
+            File(root, "bin/java")
+        }
         if (file.exists()) file.setExecutable(true)
         return file
     }
 
     private fun untarXz(archive: File, target: File) {
+        val targetPrefix = target.canonicalPath + File.separator
         TarArchiveInputStream(
             XZCompressorInputStream(BufferedInputStream(FileInputStream(archive))),
         ).use { tar ->
             var entry = tar.nextTarEntry
             while (entry != null) {
                 val out = File(target, entry.name)
-                if (!out.canonicalPath.startsWith(target.canonicalPath)) {
-                    throw IOException("Arşiv girişi hedef dışına çıkıyor: ${entry.name}")
+                if (!out.canonicalPath.startsWith(targetPrefix)) {
+                    throw IOException(
+                        Loc.t("Arşiv girişi hedef dışına çıkıyor: ${entry.name}", "Archive entry escapes target: ${entry.name}"),
+                    )
                 }
                 when {
                     entry.isDirectory -> out.mkdirs()
@@ -252,5 +298,9 @@ class RuntimeManager(private val paths: LauncherPaths) {
         File(target, "bin").takeIf { it.isDirectory }?.listFiles()?.forEach {
             if (it.isFile) it.setExecutable(true, false)
         }
+    }
+
+    companion object {
+        private val SAFE_NAME = Regex("^[A-Za-z0-9._-]+$")
     }
 }

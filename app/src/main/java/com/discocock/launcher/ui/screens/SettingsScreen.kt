@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.engine.GameRenderers
@@ -57,6 +60,7 @@ import com.discocock.launcher.util.t
 import kotlinx.coroutines.launch
 
 /** Launcher + appearance settings. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen() {
     val context = LocalContext.current
@@ -241,11 +245,12 @@ fun SettingsScreen() {
                 GlassButton(
                     text = t("Muaf Tut", "Exempt"),
                     onClick = {
+                        // Open the system battery-optimization list (no restricted
+                        // REQUEST_IGNORE_BATTERY_OPTIMIZATIONS permission needed).
                         runCatching {
                             context.startActivity(
                                 android.content.Intent(
-                                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                    android.net.Uri.parse("package:" + context.packageName),
+                                    android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS,
                                 ),
                             )
                         }
@@ -266,7 +271,10 @@ fun SettingsScreen() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 AccentChoices.forEach { (key, color) ->
                     AccentSwatch(color = color, selected = accent == key) {
                         scope.launch { container.settings.setAccentColor(key) }
@@ -368,9 +376,9 @@ fun SettingsScreen() {
             Spacer(Modifier.height(8.dp))
             Text(
                 t(
-                    "Disco Launcher Mobile 0.3.0 — XMCL tabanlı Disco Launcher'ın Android portu. " +
+                    "Disco Launcher Mobile 0.5.1 — XMCL tabanlı Disco Launcher'ın Android portu. " +
                         "Kotlin + Jetpack Compose ile yazıldı; telemetri yok, reklam yok.",
-                    "Disco Launcher Mobile 0.3.0 — the Android port of the XMCL-based Disco Launcher. " +
+                    "Disco Launcher Mobile 0.5.1 — the Android port of the XMCL-based Disco Launcher. " +
                         "Written in Kotlin + Jetpack Compose; no telemetry, no ads.",
                 ),
                 style = MaterialTheme.typography.bodySmall,
@@ -405,8 +413,20 @@ private fun RuntimeOption(label: String, description: String, selected: Boolean,
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-            Text(description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(
+                label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                description,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -415,7 +435,7 @@ private fun RuntimeOption(label: String, description: String, selected: Boolean,
 private fun AccentSwatch(color: Color, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(38.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .background(color)
             .then(

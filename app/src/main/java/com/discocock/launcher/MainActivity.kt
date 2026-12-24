@@ -36,12 +36,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val container = (application as DiscoApplication).container
 
-        // Diagnostic entry point:
+        // Diagnostic entry point (debug builds only):
         //   adb shell am start -n com.discocock.launcher/.MainActivity --es probe inproc
         //   adb shell am start -n com.discocock.launcher/.MainActivity --es probe exec
         // "inproc" boots the bundled JRE with `java -version` in-process via JLI,
         // "exec" runs the same as a child process. See EngineLauncher.probe*.
-        val probeMode = intent?.getStringExtra(EXTRA_PROBE)
+        val debuggable = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val probeMode = if (debuggable) intent?.getStringExtra(EXTRA_PROBE) else null
         if (probeMode != null) {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching {

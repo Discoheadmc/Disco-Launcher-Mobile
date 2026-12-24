@@ -654,7 +654,7 @@ private fun SearchResultRow(
                 text = t("Kur", "Install"),
                 onClick = onInstall,
                 enabled = enabled,
-                height = 34.dp,
+                height = 40.dp,
             )
         }
     }
@@ -687,6 +687,7 @@ private fun ModRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = DiscoOnSurfaceMuted,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Switch(

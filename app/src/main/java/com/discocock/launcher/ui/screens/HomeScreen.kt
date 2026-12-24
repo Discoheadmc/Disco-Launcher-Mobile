@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -73,6 +75,7 @@ import com.discocock.launcher.DiscoApplication
 import com.discocock.launcher.GameActivity
 import com.discocock.launcher.data.Account
 import com.discocock.launcher.data.Instance
+import com.discocock.launcher.di.AppContainer
 import com.discocock.launcher.game.DownloadManager
 import com.discocock.launcher.game.GameInstaller
 import com.discocock.launcher.game.GameLauncher
@@ -95,6 +98,7 @@ import com.discocock.launcher.ui.components.glass
 import com.discocock.launcher.ui.theme.DiscoOnSurfaceMuted
 import com.discocock.launcher.ui.theme.DiscoSuccess
 import com.discocock.launcher.ui.theme.DiscoViolet
+import com.discocock.launcher.ui.theme.LocalLaunchButtonColor
 import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.t
 import kotlinx.coroutines.flow.first
@@ -140,6 +144,7 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
     var exportInstance by remember { mutableStateOf<Instance?>(null) }
     var pendingExport by remember { mutableStateOf<Instance?>(null) }
     var infoMessage by remember { mutableStateOf<String?>(null) }
+    var noticeMessage by remember { mutableStateOf<String?>(null) }
 
     // Dışa aktarma: CreateDocument ile hedef .zip seçilir, ardından InstanceTransfer.export çalışır.
     val exportLauncher = rememberLauncherForActivityResult(
@@ -204,8 +209,25 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
             }
     }
 
+    var launchingIds by remember { mutableStateOf(setOf<String>()) }
+
     fun quickLaunch(instance: Instance) {
-        scope.launch { launchHomeInstance(context, container, instance) { msg -> launchError = msg } }
+        // Ignore double taps while a launch/install is already being prepared for this instance.
+        if (instance.id in launchingIds) return
+        launchingIds = launchingIds + instance.id
+        scope.launch {
+            try {
+                launchHomeInstance(
+                    context = context,
+                    container = container,
+                    instance = instance,
+                    onError = { msg -> launchError = msg },
+                    onInfo = { msg -> noticeMessage = msg },
+                )
+            } finally {
+                launchingIds = launchingIds - instance.id
+            }
+        }
     }
 
     Column(
@@ -270,37 +292,28 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
             )
         }
 
-        val instancesBlock: @Composable (Modifier) -> Unit = { mod ->
-            InstancesSection(
-                modifier = mod,
-                instances = instances,
-                isInstalled = { container.instances.isInstalled(it) },
-                onOpen = { detailInstance = it },
-                onNew = { showCreateDialog = true },
-                onQuickLaunch = { quickLaunch(it) },
-                onImport = {
-                    importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                },
-            )
-        }
-        val accountBlock: @Composable (Modifier) -> Unit = { mod ->
-            AccountColumn(
-                modifier = mod,
-                account = activeAccount,
-                runtime = runtimes.firstOrNull(),
-                onOpenAccounts = onOpenAccounts,
-                onOpenRuntime = onOpenRuntime,
-            )
-        }
-        if (wide) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                instancesBlock(Modifier.weight(1.55f))
-                accountBlock(Modifier.weight(1f))
-            }
-        } else {
-            instancesBlock(Modifier.fillMaxWidth())
-            accountBlock(Modifier.fillMaxWidth())
-        }
+        // "Sürümleriniz" spans the full content width (under the hero row) and lays its cards out
+        // adaptively, so cards on landscape phones are ~280dp wide instead of ~164dp.
+        InstancesSection(
+            modifier = Modifier.fillMaxWidth(),
+            instances = instances,
+            isInstalled = { isInstanceReady(container, it) },
+            isInstalling = { isInstanceInstalling(activeDownloads, it) },
+            onOpen = { detailInstance = it },
+            onNew = { showCreateDialog = true },
+            onQuickLaunch = { quickLaunch(it) },
+            onInstall = { startInstanceInstall(container, it) },
+            onImport = {
+                importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            },
+        )
+        AccountColumn(
+            modifier = Modifier.fillMaxWidth(),
+            account = activeAccount,
+            runtime = runtimes.firstOrNull(),
+            onOpenAccounts = onOpenAccounts,
+            onOpenRuntime = onOpenRuntime,
+        )
     }
 
     if (showCreateDialog) {
@@ -312,41 +325,40 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                     val created = container.instances.create(name, versionId, memory)
                     if (created.isSuccess) {
                         showCreateDialog = false
-                        val instance = created.getOrThrow()
+                        var instance = created.getOrThrow()
+                        // Record the chosen loader up front so a failed/cancelled loader install can be
+                        // retried from the card ("Kur") instead of silently falling back to vanilla.
+                        // (Forge/NeoForge also do this in DownloadManager; Fabric only writes it on success.)
+                        if (loader.isNotBlank() && instance.loader != loader) {
+                            instance = instance.copy(loader = loader, loaderVersion = "")
+                            container.instances.update(instance)
+                        }
                         // Zorunlu kurulum — arka planda çalışır, ekran değişse de sürer.
                         // Loader kurulumları önce vanilya ana sürümünü kurar, sonra profili ekler.
-                        when (loader) {
-                            "fabric" -> container.downloads.installFabric(instance)
-                            "forge" -> container.downloads.installForge(instance)
-                            "neoforge" -> container.downloads.installNeoForge(instance)
-                            else -> container.downloads.installVersion(versionId)
-                        }
+                        startInstanceInstall(container, instance)
                     }
                 }
             },
         )
     }
 
-    detailInstance?.let { instance ->
+    detailInstance?.let { selected ->
+        // Follow the live instance from the repository so status (Kurulu/Kurulmadı) and a newly
+        // installed loaderVersion update while the dialog is open, and saving never writes stale data.
+        val instance = instances.firstOrNull { it.id == selected.id } ?: selected
+        val installed = isInstanceReady(container, instance)
+        val installing = isInstanceInstalling(activeDownloads, instance)
         InstanceDetailDialog(
             instance = instance,
-            installed = container.instances.isInstalled(instance),
+            installed = installed,
+            installing = installing,
             runtimeInstalled = true,
             onDismiss = { detailInstance = null },
             onLaunch = {
                 detailInstance = null
                 quickLaunch(instance)
             },
-            onInstall = {
-                when (instance.loader) {
-                    "fabric" ->
-                        if (instance.loaderVersion.isNotBlank()) container.downloads.installFabric(instance)
-                        else container.downloads.installVersion(instance.versionId)
-                    "forge" -> container.downloads.installForge(instance)
-                    "neoforge" -> container.downloads.installNeoForge(instance)
-                    else -> container.downloads.installVersion(instance.versionId)
-                }
-            },
+            onInstall = { startInstanceInstall(container, instance) },
             onSave = { ram, server ->
                 scope.launch {
                     container.instances.update(
@@ -396,9 +408,9 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            state.log.takeLast(24).joinToString("\n"),
+                            state.log.takeLast(8).joinToString("\n"),
                             style = MaterialTheme.typography.bodySmall,
-                            maxLines = 24,
+                            maxLines = 8,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -442,6 +454,15 @@ fun HomeScreen(onOpenVersions: () -> Unit, onOpenRuntime: () -> Unit, onOpenAcco
             confirmButton = { TextButton(onClick = { infoMessage = null }) { Text(t("Tamam", "OK")) } },
         )
     }
+
+    noticeMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { noticeMessage = null },
+            title = { Text(t("Bilgi", "Info")) },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { noticeMessage = null }) { Text(t("Tamam", "OK")) } },
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -466,7 +487,7 @@ private fun HeroCard(
                 .clip(CircleShape)
                 .background(Brush.radialGradient(listOf(accent.copy(alpha = 0.38f), Color.Transparent))),
         )
-        Column(Modifier.fillMaxSize().padding(22.dp)) {
+        Column(Modifier.fillMaxSize().padding(20.dp)) {
             Eyebrow(
                 if (account != null) t("Hoş geldin, ${account.username}", "Welcome, ${account.username}")
                 else t("Hoş geldin", "Welcome"),
@@ -494,16 +515,22 @@ private fun HeroCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 GradientButton(
                     text = t("Yeni Instance", "New Instance"),
                     icon = Icons.Rounded.Add,
                     onClick = onNewInstance,
+                    horizontalPadding = 16.dp,
+                    iconSize = 18.dp,
+                    iconSpacing = 6.dp,
                 )
                 GlassButton(
                     text = t("Sürümler", "Versions"),
                     icon = Icons.Rounded.Inventory2,
                     onClick = onOpenVersions,
+                    horizontalPadding = 14.dp,
+                    iconSize = 18.dp,
+                    iconSpacing = 6.dp,
                 )
             }
         }
@@ -521,10 +548,10 @@ private fun FeaturedVersionCard(
     onRetry: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    Column(modifier.glass(GlassShape).padding(20.dp)) {
+    Column(modifier.glass(GlassShape).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Eyebrow(t("Minecraft Sürümü", "Minecraft Version"))
-            Spacer(Modifier.weight(1f))
+            Eyebrow(t("Minecraft Sürümü", "Minecraft Version"), Modifier.weight(1f))
+            Spacer(Modifier.width(6.dp))
             GlassChip(t("EN YENİ", "LATEST"), selected = true)
         }
         Spacer(Modifier.height(10.dp))
@@ -675,6 +702,8 @@ private fun DownloadsPanel(
                     dl.title,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = { onCancel(dl.id) }) {
@@ -695,16 +724,18 @@ private fun InstancesSection(
     modifier: Modifier,
     instances: List<Instance>,
     isInstalled: (Instance) -> Boolean,
+    isInstalling: (Instance) -> Boolean,
     onOpen: (Instance) -> Unit,
     onNew: () -> Unit,
     onQuickLaunch: (Instance) -> Unit,
+    onInstall: (Instance) -> Unit,
     onImport: () -> Unit,
 ) {
     Column(modifier) {
         SectionTitle(t("Sürümleriniz", "Your instances")) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GlassChip(t("İçe Aktar", "Import"), onClick = onImport)
-                GlassChip(t("+ Yeni", "+ New"), onClick = onNew)
+                GlassChip(t("+ Yeni", "+ New"), selected = true, onClick = onNew)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -723,19 +754,27 @@ private fun InstancesSection(
                 }
             }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                instances.chunked(2).forEach { rowItems ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        rowItems.forEach { instance ->
-                            InstanceTile(
-                                modifier = Modifier.weight(1f),
-                                instance = instance,
-                                installed = isInstalled(instance),
-                                onClick = { onOpen(instance) },
-                                onLaunch = { onQuickLaunch(instance) },
-                            )
+            // Adaptive grid: >= 260dp per card, 1–3 columns (2 columns at 832dp landscape → ~280dp tiles).
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val spacing = 12.dp
+                val minTileWidth = 260.dp
+                val columns = ((maxWidth + spacing) / (minTileWidth + spacing)).toInt().coerceIn(1, 3)
+                Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
+                    instances.chunked(columns).forEach { rowItems ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                            rowItems.forEach { instance ->
+                                InstanceTile(
+                                    modifier = Modifier.weight(1f),
+                                    instance = instance,
+                                    installed = isInstalled(instance),
+                                    installing = isInstalling(instance),
+                                    onClick = { onOpen(instance) },
+                                    onLaunch = { onQuickLaunch(instance) },
+                                    onInstall = { onInstall(instance) },
+                                )
+                            }
+                            repeat(columns - rowItems.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        if (rowItems.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -743,26 +782,33 @@ private fun InstancesSection(
     }
 }
 
+/**
+ * Instance card: title + metadata line on top, status + primary action on the bottom row.
+ * The two-row layout keeps name/meta readable (~206dp) even at the 280dp tile width used
+ * on 832x384dp landscape phones, and the status / action labels never wrap mid-word.
+ */
 @Composable
 private fun InstanceTile(
     modifier: Modifier,
     instance: Instance,
     installed: Boolean,
+    installing: Boolean,
     onClick: () -> Unit,
     onLaunch: () -> Unit,
+    onInstall: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     GlassCard(
         modifier = modifier,
         onClick = onClick,
         shape = GlassShapeSmall,
-        contentPadding = PaddingValues(13.dp),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Brush.linearGradient(listOf(accent, DiscoViolet))),
                 contentAlignment = Alignment.Center,
             ) {
@@ -773,7 +819,7 @@ private fun InstanceTile(
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     instance.name,
@@ -783,43 +829,56 @@ private fun InstanceTile(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "Minecraft ${instance.versionId} · ${instance.javaMemoryMb} MB" + when (instance.loader) {
-                        "fabric" -> " · Fabric"
-                        "forge" -> " · Forge"
-                        "neoforge" -> " · NeoForge"
-                        else -> ""
-                    },
+                    "Minecraft ${instance.versionId} · ${instance.javaMemoryMb} MB" +
+                        if (instance.loader.isBlank()) "" else " · ${loaderDisplayName(instance.loader)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(if (installed) DiscoSuccess else Color(0xFF6B7388)),
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        if (installed) t("Kurulu", "Installed") else t("Kurulmadı", "Not installed"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (installed) DiscoSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .size(38.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
-                    .border(1.dp, accent.copy(alpha = 0.55f), CircleShape)
-                    .background(accent.copy(alpha = 0.16f))
-                    .clickable(onClick = onLaunch),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = t("Başlat", "Launch"), tint = accent, modifier = Modifier.size(22.dp))
+                    .background(if (installed) DiscoSuccess else Color(0xFF6B7388)),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (installed) t("Kurulu", "Installed") else t("Kurulmadı", "Not installed"),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (installed) DiscoSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            if (installed) {
+                GradientButton(
+                    text = t("Başlat", "Launch"),
+                    icon = Icons.Rounded.PlayArrow,
+                    onClick = onLaunch,
+                    height = 40.dp,
+                    color = LocalLaunchButtonColor.current,
+                    horizontalPadding = 14.dp,
+                    iconSize = 18.dp,
+                    iconSpacing = 5.dp,
+                )
+            } else {
+                GradientButton(
+                    text = if (installing) t("Kuruluyor…", "Installing…") else t("Kur", "Install"),
+                    icon = if (installing) null else Icons.Rounded.Download,
+                    onClick = onInstall,
+                    enabled = !installing,
+                    height = 40.dp,
+                    horizontalPadding = 14.dp,
+                    iconSize = 18.dp,
+                    iconSpacing = 5.dp,
+                )
             }
         }
     }
@@ -848,8 +907,14 @@ private fun AccountColumn(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AccountAvatar(account, size = 44.dp)
                 Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(account.username, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        account.username,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         if (account.type == Account.TYPE_MICROSOFT) t("Microsoft hesabı", "Microsoft account")
                         else t("Çevrimdışı hesap", "Offline account"),
@@ -934,14 +999,19 @@ private fun CreateInstanceDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth(0.88f)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF141824))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
-                .padding(horizontal = 22.dp, vertical = 16.dp),
-        ) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            // Landscape phones are only ~384dp tall: cap the card to the window and let it scroll
+            // (the version grid keeps its fixed height, so it never gets infinite constraints).
+            Column(
+                Modifier
+                    .width(minOf(maxWidth * 0.9f, 760.dp))
+                    .heightIn(max = maxHeight * 0.94f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF141824))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+            ) {
             Text(t("Yeni Instance", "New Instance"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(10.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -1032,6 +1102,8 @@ private fun CreateInstanceDialog(
                                 ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -1049,7 +1121,7 @@ private fun CreateInstanceDialog(
                                 Modifier
                                     .glass(RoundedCornerShape(10.dp), strength = if (selected) 2.2f else 1f)
                                     .clickable { selectedVersion = version.id }
-                                    .padding(vertical = 8.dp),
+                                    .padding(vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
@@ -1083,6 +1155,7 @@ private fun CreateInstanceDialog(
                     },
                 )
             }
+            }
         }
     }
 }
@@ -1091,6 +1164,7 @@ private fun CreateInstanceDialog(
 private fun InstanceDetailDialog(
     instance: Instance,
     installed: Boolean,
+    installing: Boolean,
     runtimeInstalled: Boolean,
     onDismiss: () -> Unit,
     onLaunch: () -> Unit,
@@ -1105,20 +1179,45 @@ private fun InstanceDetailDialog(
     var editRam by remember(instance.id) { mutableStateOf(instance.javaMemoryMb.toFloat()) }
     var editServer by remember(instance.id) { mutableStateOf(instance.serverAddress) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(instance.name) },
-        text = {
-            Column {
+    // Custom scrollable card instead of AlertDialog: fits 384dp-tall landscape screens and keeps
+    // the action rows from wrapping/clipping.
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier
+                    .width(minOf(maxWidth * 0.88f, 620.dp))
+                    .heightIn(max = maxHeight * 0.94f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF141824))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(t("Sürüm ${instance.versionId}", "Version ${instance.versionId}"), style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            instance.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            t("Sürüm ${instance.versionId}", "Version ${instance.versionId}") +
+                                " · ${loaderDisplayName(instance.loader)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
                     GlassChip(
                         if (installed) t("Kurulu", "Installed") else t("Kurulmadı", "Not installed"),
                         selected = installed,
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Java RAM", style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.weight(1f))
@@ -1133,6 +1232,7 @@ private fun InstanceDetailDialog(
                     onValueChange = { editRam = it },
                     valueRange = 512f..8192f,
                     steps = 29,
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = editServer,
@@ -1152,81 +1252,205 @@ private fun InstanceDetailDialog(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { onSave(editRam.toInt(), editServer) }) { Text(t("Kaydet", "Save")) }
-                TextButton(onClick = onShowLog) { Text("Log") }
-                if (instance.loader == "fabric") {
-                    TextButton(onClick = onOpenMods) { Text(t("Modlar", "Mods")) }
+                Spacer(Modifier.height(8.dp))
+                GlassDivider()
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Rounded.Delete, contentDescription = t("Sil", "Delete"), tint = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = onExport) { Text(t("Dışa Aktar", "Export"), maxLines = 1, softWrap = false) }
+                    TextButton(onClick = onShowLog) { Text("Log", maxLines = 1, softWrap = false) }
+                    if (instance.loader == "fabric") {
+                        TextButton(onClick = onOpenMods) { Text(t("Modlar", "Mods"), maxLines = 1, softWrap = false) }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { onSave(editRam.toInt(), editServer) }) {
+                        Text(t("Kaydet", "Save"), maxLines = 1, softWrap = false)
+                    }
                 }
-                if (!installed) {
-                    TextButton(onClick = onInstall) { Text(t("Kur", "Install")) }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) { Text(t("Kapat", "Close"), maxLines = 1, softWrap = false) }
+                    if (!installed) {
+                        GlassButton(
+                            text = if (installing) t("Kuruluyor…", "Installing…") else t("Kur", "Install"),
+                            icon = if (installing) null else Icons.Rounded.Download,
+                            onClick = onInstall,
+                            enabled = !installing,
+                            height = 42.dp,
+                        )
+                    }
+                    GradientButton(
+                        text = t("Başlat", "Launch"),
+                        icon = Icons.Rounded.PlayArrow,
+                        onClick = onLaunch,
+                        enabled = runtimeInstalled,
+                        height = 42.dp,
+                        color = LocalLaunchButtonColor.current,
+                    )
                 }
-                GradientButton(
-                    text = t("Başlat", "Launch"),
-                    icon = Icons.Rounded.PlayArrow,
-                    onClick = onLaunch,
-                    enabled = runtimeInstalled,
-                    height = 42.dp,
-                )
             }
-        },
-        dismissButton = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = t("Sil", "Delete"), tint = MaterialTheme.colorScheme.error)
-                }
-                TextButton(onClick = onExport) { Text(t("Dışa Aktar", "Export")) }
-                TextButton(onClick = onDismiss) { Text(t("Kapat", "Close")) }
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable
 private fun LogDialog(lines: List<String>, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(t("Oyun günlüğü (${lines.size} satır)", "Game log (${lines.size} lines)")) },
-        text = {
-            if (lines.isEmpty()) {
-                Text(t("Henüz log yok.", "No log yet."), style = MaterialTheme.typography.bodySmall, color = DiscoOnSurfaceMuted)
-            } else {
-                LazyColumn(modifier = Modifier.height(320.dp)) {
-                    items(lines) { line ->
-                        Text(
-                            line,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val cardHeight = minOf(maxHeight * 0.94f, 560.dp)
+            Column(
+                Modifier
+                    .width(minOf(maxWidth * 0.86f, 720.dp))
+                    .height(cardHeight)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xFF141824))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        t("Oyun günlüğü (${lines.size} satır)", "Game log (${lines.size} lines)"),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = t("Kapat", "Close"))
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                if (lines.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Text(t("Henüz log yok.", "No log yet."), style = MaterialTheme.typography.bodySmall, color = DiscoOnSurfaceMuted)
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        items(lines) { line ->
+                            Text(
+                                line,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    GlassButton(text = t("Kapat", "Close"), onClick = onDismiss, height = 40.dp)
+                }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(t("Kapat", "Close")) } },
-    )
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
-// Launch flow
+// Launch / install flow helpers
 // ---------------------------------------------------------------------------------------------
 
-/** Launches the instance: installs the version if needed, then opens the in-process game activity. */
+private fun loaderDisplayName(loader: String): String = when (loader) {
+    "fabric" -> "Fabric"
+    "forge" -> "Forge"
+    "neoforge" -> "NeoForge"
+    else -> "Vanilla"
+}
+
+private fun isLoaderInstance(instance: Instance): Boolean =
+    instance.loader == "fabric" || instance.loader == "forge" || instance.loader == "neoforge"
+
+/**
+ * An instance is ready to launch only when the vanilla version is installed AND, for a loader
+ * instance, the loader profile has been fully installed (loaderVersion is written last).
+ * A Forge/NeoForge/Fabric install that failed or was cancelled halfway therefore shows
+ * "Kurulmadı" and offers "Kur" again.
+ */
+private fun isInstanceReady(container: AppContainer, instance: Instance): Boolean =
+    container.instances.isInstalled(instance) &&
+        (!isLoaderInstance(instance) || instance.loaderVersion.isNotBlank())
+
+/** Active download id for an instance's own install (loader job, or vanilla version job). */
+private fun isInstanceInstalling(activeDownloads: List<DownloadManager.ActiveDownload>, instance: Instance): Boolean {
+    val id = if (isLoaderInstance(instance)) {
+        "${instance.loader}:${instance.id}"
+    } else {
+        "version:${instance.versionId}"
+    }
+    return activeDownloads.any { it.id == id }
+}
+
+/** Starts the background install that matches the instance's loader (or vanilla version). */
+private fun startInstanceInstall(container: AppContainer, instance: Instance) {
+    when (instance.loader) {
+        "fabric" -> container.downloads.installFabric(instance)
+        "forge" -> container.downloads.installForge(instance)
+        "neoforge" -> container.downloads.installNeoForge(instance)
+        else -> container.downloads.installVersion(instance.versionId)
+    }
+}
+
+/**
+ * Launches the instance: finishes a missing vanilla install first, starts the proper loader
+ * installer for loader instances that are not fully installed (never launching an incomplete
+ * loader as vanilla), then opens the in-process game activity.
+ */
 private suspend fun launchHomeInstance(
     context: android.content.Context,
-    container: com.discocock.launcher.di.AppContainer,
+    container: AppContainer,
     instance: Instance,
     onError: (String) -> Unit,
+    onInfo: (String) -> Unit,
 ) {
     val account = container.accounts.activeAccount()
     if (account == null) {
         onError(Loc.t("Önce bir hesap ekle (Hesaplar sekmesi).", "Add an account first (Accounts tab)."))
         return
     }
-    if (!container.instances.isInstalled(instance)) {
+    if (!isInstanceReady(container, instance)) {
+        if (isLoaderInstance(instance)) {
+            val label = loaderDisplayName(instance.loader)
+            val activeId = "${instance.loader}:${instance.id}"
+            if (container.downloads.isActive(activeId)) {
+                onInfo(
+                    Loc.t(
+                        "$label kurulumu zaten sürüyor. Bitince Başlat'a tekrar bas.",
+                        "$label installation is already in progress. Press Launch again when it finishes.",
+                    ),
+                )
+            } else {
+                startInstanceInstall(container, instance)
+                onInfo(
+                    Loc.t(
+                        "$label kuruluyor… Kurulum bitince Başlat'a tekrar bas.",
+                        "Installing $label… Press Launch again when installation finishes.",
+                    ),
+                )
+            }
+            return
+        }
+        // Vanilla: install now, then launch (existing behaviour). If the same version is already
+        // downloading in the background (e.g. from the card's "Kur" button), wait for it instead
+        // of starting a second concurrent install.
+        if (container.downloads.isActive("version:${instance.versionId}")) {
+            onInfo(
+                Loc.t(
+                    "Sürüm kurulumu zaten sürüyor. Bitince Başlat'a tekrar bas.",
+                    "Version installation is already in progress. Press Launch again when it finishes.",
+                ),
+            )
+            return
+        }
         val result = container.installer.installVanilla(instance.versionId, includeAssets = true)
         if (result.isFailure) {
             onError(result.exceptionOrNull()?.message ?: Loc.t("Kurulum başarısız", "Installation failed"))

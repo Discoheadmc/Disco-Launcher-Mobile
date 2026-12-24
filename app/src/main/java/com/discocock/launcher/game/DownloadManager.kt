@@ -4,6 +4,7 @@ import android.content.Context
 import com.discocock.launcher.data.Instance
 import com.discocock.launcher.data.InstancesRepository
 import com.discocock.launcher.download.DownloadService
+import com.discocock.launcher.util.Loc
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,7 +49,7 @@ class DownloadManager(
     /** Installs a vanilla version in the background (client jar, libraries, assets). */
     fun installVersion(versionId: String, versionUrl: String? = null) {
         val id = "version:$versionId"
-        start(id, ActiveDownload(id, "Sürüm: $versionId", Kind.VERSION)) {
+        start(id, ActiveDownload(id, Loc.t("Sürüm: $versionId", "Version: $versionId"), Kind.VERSION)) {
             installer.installVanilla(versionId, versionUrl, includeAssets = true)
         }
     }
@@ -99,6 +100,8 @@ class DownloadManager(
                 instances.update(
                     current.copy(loader = loader, loaderVersion = loaderVersion),
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 android.util.Log.e("DownloadManager", "$label install error", e)
             }
@@ -124,8 +127,33 @@ class DownloadManager(
     /** Installs a downloaded .mrpack into the instance dir, in the background. */
     fun installModpack(mrpack: File, instanceDir: File, instanceName: String) {
         val id = "modpack:${mrpack.nameWithoutExtension}"
-        start(id, ActiveDownload(id, "Mod paketi → $instanceName", Kind.MODPACK)) {
-            mrpackInstaller.install(mrpack, instanceDir)
+        start(id, ActiveDownload(id, Loc.t("Mod paketi → $instanceName", "Modpack → $instanceName"), Kind.MODPACK)) {
+            try {
+                mrpackInstaller.install(mrpack, instanceDir)
+            } finally {
+                runCatching { mrpack.delete() }
+            }
+        }
+    }
+
+    /**
+     * Downloads a .mrpack and installs it in the background (survives screen changes).
+     * The archive name is sanitised and the downloaded archive is removed afterwards.
+     */
+    fun installModpackFromUrl(url: String, fileName: String, instanceDir: File, instanceName: String) {
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "modpack.mrpack"
+        val id = "modpack:${safeName.substringBeforeLast('.')}"
+        start(id, ActiveDownload(id, Loc.t("Mod paketi → $instanceName", "Modpack → $instanceName"), Kind.MODPACK)) {
+            val dir = File(instanceDir, "modpacks").apply { mkdirs() }
+            val dest = File(dir, safeName)
+            if (!dest.canonicalPath.startsWith(dir.canonicalPath + File.separator)) return@start
+            try {
+                com.discocock.launcher.util.NetFiles.download(url, dest)
+                mrpackInstaller.install(dest, instanceDir)
+            } finally {
+                runCatching { dest.delete() }
+            }
         }
     }
 
@@ -141,20 +169,25 @@ class DownloadManager(
     fun isActive(id: String): Boolean = jobs.containsKey(id)
 
     private fun start(id: String, info: ActiveDownload, block: suspend () -> Unit) {
-        if (jobs.containsKey(id)) return
-        val wasEmpty = jobs.isEmpty()
-        val job = scope.launch {
+        // LAZY + putIfAbsent: the job cannot finish (and remove itself) before it is
+        // registered in the map, and a duplicate start never overwrites a live job.
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 block()
             } finally {
-                jobs.remove(id)
-                meta.remove(id)
+                jobs.remove(id, coroutineContext[Job])
+                meta.remove(id, info)
                 refresh()
             }
         }
-        jobs[id] = job
+        if (jobs.putIfAbsent(id, job) != null) {
+            job.cancel()
+            return
+        }
         meta[id] = info
+        val wasEmpty = jobs.size == 1
         refresh()
+        job.start()
         if (wasEmpty) {
             // Ekran kapalıyken de inmeye devam etmesi için ön plan servisi.
             runCatching { DownloadService.start(context) }

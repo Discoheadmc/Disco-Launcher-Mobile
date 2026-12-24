@@ -22,3 +22,6 @@ out/
 # OS
 .DS_Store
 Thumbs.db
+
+# Kotlin build session data
+.kotlin/

@@ -6,6 +6,7 @@ import com.discocock.launcher.net.ModrinthApi
 import com.discocock.launcher.net.ModrinthVersion
 import com.discocock.launcher.net.ModrinthVersionFile
 import com.discocock.launcher.util.LauncherPaths
+import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.NetFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -97,7 +98,7 @@ class ModsManager(
         instance = instance,
         projectId = FABRIC_API_PROJECT,
         label = "Fabric API",
-        notFoundMessage = "Bu sürüm için Fabric API bulunamadı",
+        notFoundMessage = Loc.t("Bu sürüm için Fabric API bulunamadı", "No Fabric API found for this version"),
         onProgress = onProgress,
     )
 
@@ -109,7 +110,7 @@ class ModsManager(
         instance = instance,
         projectId = projectId,
         label = "Mod",
-        notFoundMessage = "Bu sürüm için uyumlu mod sürümü bulunamadı",
+        notFoundMessage = Loc.t("Bu sürüm için uyumlu mod sürümü bulunamadı", "No compatible mod version found for this version"),
         onProgress = onProgress,
     )
 
@@ -121,9 +122,9 @@ class ModsManager(
         onProgress: (String) -> Unit = {},
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            onProgress("Mod indiriliyor")
+            onProgress(Loc.t("Mod indiriliyor", "Downloading mod"))
             val name = downloadIntoMods(instance, url, fileName, onProgress = onProgress)
-            onProgress("Mod kuruldu")
+            onProgress(Loc.t("Mod kuruldu", "Mod installed"))
             Result.success(name)
         } catch (e: CancellationException) {
             throw e
@@ -139,11 +140,11 @@ class ModsManager(
         fileName: String,
     ): Result<String> = withContext(Dispatchers.IO) {
         val name = sanitizeFileName(fileName)
-            ?: return@withContext Result.failure(IOException("Geçersiz dosya adı"))
+            ?: return@withContext Result.failure(IOException(Loc.t("Geçersiz dosya adı", "Invalid file name")))
         val dir = modsDir(instance)
         val dest = File(dir, name)
         if (!dest.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
-            return@withContext Result.failure(IOException("Geçersiz dosya yolu"))
+            return@withContext Result.failure(IOException(Loc.t("Geçersiz dosya yolu", "Invalid file path")))
         }
         try {
             input.use { source ->
@@ -167,15 +168,17 @@ class ModsManager(
         onProgress: (String) -> Unit,
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            onProgress("$label sürümleri alınıyor")
+            onProgress(Loc.t("$label sürümleri alınıyor", "Fetching $label versions"))
             val version = modrinth.versions(projectId)
                 .firstOrNull { instance.versionId in it.gameVersions }
                 ?: return@withContext Result.failure(IOException(notFoundMessage))
             val file = pickPrimaryFile(version)
-                ?: return@withContext Result.failure(IOException("$label için indirilecek dosya bulunamadı"))
-            onProgress("$label indiriliyor")
+                ?: return@withContext Result.failure(
+                    IOException(Loc.t("$label için indirilecek dosya bulunamadı", "No file to download found for $label")),
+                )
+            onProgress(Loc.t("$label indiriliyor", "Downloading $label"))
             val fileName = downloadIntoMods(instance, file.url, file.filename, label, onProgress)
-            onProgress("$label kuruldu")
+            onProgress(Loc.t("$label kuruldu", "$label installed"))
             Result.success(fileName)
         } catch (e: CancellationException) {
             throw e
@@ -196,11 +199,11 @@ class ModsManager(
         onProgress: (String) -> Unit = {},
     ): String {
         val name = sanitizeFileName(fileName)
-            ?: throw IOException("Geçersiz dosya adı: $fileName")
+            ?: throw IOException(Loc.t("Geçersiz dosya adı: $fileName", "Invalid file name: $fileName"))
         val dir = modsDir(instance)
         val dest = File(dir, name)
         if (!dest.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
-            throw IOException("Geçersiz dosya yolu")
+            throw IOException(Loc.t("Geçersiz dosya yolu", "Invalid file path"))
         }
         var lastPercent = 0
         NetFiles.download(url, dest) { downloaded, total ->
@@ -208,7 +211,7 @@ class ModsManager(
                 val percent = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
                 if (percent / 10 != lastPercent / 10) {
                     lastPercent = percent
-                    onProgress("$label indiriliyor %$percent")
+                    onProgress(Loc.t("$label indiriliyor %$percent", "Downloading $label %$percent"))
                 }
             }
         }

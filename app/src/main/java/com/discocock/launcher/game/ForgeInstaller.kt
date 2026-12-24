@@ -5,6 +5,7 @@ import com.discocock.launcher.engine.EngineLauncher
 import com.discocock.launcher.net.Http
 import com.discocock.launcher.util.JsonFiles
 import com.discocock.launcher.util.LauncherPaths
+import com.discocock.launcher.util.Loc
 import com.discocock.launcher.util.NetFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -133,14 +134,20 @@ class ForgeInstaller(
         val kind = normalize(loader)
         try {
             if (kind != LOADER_FORGE && kind != LOADER_NEOFORGE) {
-                throw IOException("Desteklenmeyen yükleyici: $loader")
+                throw IOException(Loc.t("Desteklenmeyen yükleyici: $loader", "Unsupported loader: $loader"))
             }
             if (!isSupported(kind, mcVersion)) {
                 throw IOException(
                     if (kind == LOADER_NEOFORGE) {
-                        "NeoForge $mcVersion sürümünü desteklemiyor (1.20.2, 1.20.4, 1.20.6 veya 1.21.x gerekli)"
+                        Loc.t(
+                            "NeoForge $mcVersion sürümünü desteklemiyor (1.20.2, 1.20.4, 1.20.6 veya 1.21.x gerekli)",
+                            "NeoForge does not support $mcVersion (1.20.2, 1.20.4, 1.20.6 or 1.21.x required)",
+                        )
                     } else {
-                        "Forge $mcVersion sürümü için desteklenmiyor"
+                        Loc.t(
+                            "Forge $mcVersion sürümü için desteklenmiyor",
+                            "Forge is not supported for $mcVersion",
+                        )
                     },
                 )
             }
@@ -150,25 +157,35 @@ class ForgeInstaller(
             val parentJar = File(File(paths.versionsDir, mcVersion), "$mcVersion.jar")
             val existingParent = installer.installedInfo(mcVersion)
             if (existingParent == null || existingParent.libraries.isEmpty() || !parentJar.isFile) {
-                onProgress("Vanilla $mcVersion kuruluyor")
+                onProgress(Loc.t("Vanilla $mcVersion kuruluyor", "Installing vanilla $mcVersion"))
                 val vanilla = installer.installVanilla(mcVersion, includeAssets = true)
                 if (vanilla.isFailure) {
-                    throw vanilla.exceptionOrNull() ?: IOException("Vanilla $mcVersion kurulamadı")
+                    throw vanilla.exceptionOrNull()
+                        ?: IOException(Loc.t("Vanilla $mcVersion kurulamadı", "Could not install vanilla $mcVersion"))
                 }
             }
             val baseInfo = installer.installedInfo(mcVersion)
-                ?: throw IOException("Vanilla $mcVersion bilgisi okunamadı")
-            if (!parentJar.isFile) throw IOException("Vanilla $mcVersion istemci jar'ı bulunamadı")
+                ?: throw IOException(Loc.t("Vanilla $mcVersion bilgisi okunamadı", "Could not read vanilla $mcVersion info"))
+            if (!parentJar.isFile) {
+                throw IOException(Loc.t("Vanilla $mcVersion istemci jar'ı bulunamadı", "Vanilla $mcVersion client jar not found"))
+            }
 
             // 2. JRE matching the Minecraft version (Java 17/21/25) from the bundled runtime.
             val javaVersion = engine.javaVersionFor(mcVersion)
             val jreDir = assets.prepare(javaVersion) { onProgress(it) }
             val javaBin = File(jreDir, "bin/java")
-            if (!javaBin.isFile) throw IOException("Java çalıştırılabilir dosyası yok: ${javaBin.absolutePath}")
+            if (!javaBin.isFile) {
+                throw IOException(
+                    Loc.t(
+                        "Java çalıştırılabilir dosyası yok: ${javaBin.absolutePath}",
+                        "Java executable not found: ${javaBin.absolutePath}",
+                    ),
+                )
+            }
 
             // 3. Loader version + official installer jar.
             val loaderVersion = latestVersion(mcVersion, kind)
-                ?: throw IOException("$mcVersion için $label sürümü bulunamadı")
+                ?: throw IOException(Loc.t("$mcVersion için $label sürümü bulunamadı", "No $label version found for $mcVersion"))
             val installerJar = File(
                 File(paths.root, "installers"),
                 installerFileName(kind, mcVersion, loaderVersion),
@@ -176,7 +193,7 @@ class ForgeInstaller(
             val partJar = File(installerJar.parentFile, installerJar.name + ".part")
             if (installerJar.isFile && !isValidInstallerJar(installerJar)) installerJar.delete()
             if (!installerJar.isFile) {
-                onProgress("$label $loaderVersion indiriliyor")
+                onProgress(Loc.t("$label $loaderVersion indiriliyor", "Downloading $label $loaderVersion"))
                 val url = installerUrl(kind, mcVersion, loaderVersion)
                 NetFiles.download(url, partJar) { downloaded, total ->
                     if (total > 0L) {
@@ -192,7 +209,12 @@ class ForgeInstaller(
             }
             if (!isValidInstallerJar(installerJar)) {
                 installerJar.delete()
-                throw IOException("$label installer indirilemedi veya bozuk: $installerJar")
+                throw IOException(
+                    Loc.t(
+                        "$label installer indirilemedi veya bozuk: $installerJar",
+                        "$label installer could not be downloaded or is corrupt: $installerJar",
+                    ),
+                )
             }
 
             // 4. The official installer refuses to run without a launcher profile file;
@@ -204,7 +226,7 @@ class ForgeInstaller(
             val tmpDir = File(assets.cacheDir, "forge-installer-tmp").apply { mkdirs() }
 
             // 5. Run the installer headless as a child process on the bundled JRE.
-            onProgress("$label kurulumu başlatılıyor")
+            onProgress(Loc.t("$label kurulumu başlatılıyor", "Starting $label installer"))
             val runStartedAt = System.currentTimeMillis()
             val command = listOf(
                 javaBin.absolutePath,
@@ -240,7 +262,13 @@ class ForgeInstaller(
             val process = try {
                 processBuilder.start()
             } catch (e: Exception) {
-                throw IOException("$label installer başlatılamadı: ${e.message ?: e.javaClass.simpleName}", e)
+                throw IOException(
+                    Loc.t(
+                        "$label installer başlatılamadı: ${e.message ?: e.javaClass.simpleName}",
+                        "Could not start $label installer: ${e.message ?: e.javaClass.simpleName}",
+                    ),
+                    e,
+                )
             }
             android.util.Log.i("ForgeInstaller", "installer started: ${command.joinToString(" ")}")
 
@@ -273,40 +301,46 @@ class ForgeInstaller(
                     val timedOut = System.currentTimeMillis() - runStartedAt > INSTALL_TIMEOUT_MS
                     val cancelled = !currentCoroutineContext().isActive
                     if (timedOut || cancelled) {
-                        process.destroy()
-                        if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroyForcibly()
-                        if (cancelled) throw CancellationException("Yükleyici kurulumu durduruldu")
+                        teardownProcess(process)
+                        if (cancelled) throw CancellationException(Loc.t("Yükleyici kurulumu durduruldu", "Installer stopped"))
                         val recent = tailText(tail, tailLock, 4)
                         throw IOException(
-                            "$label kurulumu zaman aşımına uğradı" + if (recent.isNotBlank()) ": $recent" else "",
+                            Loc.t("$label kurulumu zaman aşımına uğradı", "$label installation timed out") +
+                                if (recent.isNotBlank()) ": $recent" else "",
                         )
                     }
                 }
                 process.exitValue()
             } finally {
                 runCatching { reader.join(2000) }
+                runCatching { process.inputStream.close() }
             }
             android.util.Log.i("ForgeInstaller", "installer exit=$exitCode tail=${tailText(tail, tailLock, 8)}")
             if (exitCode != 0) {
                 val recent = tailText(tail, tailLock, 6)
                 throw IOException(
-                    "$label kurulumu başarısız (kod $exitCode)" + if (recent.isNotBlank()) ": $recent" else "",
+                    Loc.t("$label kurulumu başarısız (kod $exitCode)", "$label installation failed (code $exitCode)") +
+                        if (recent.isNotBlank()) ": $recent" else "",
                 )
             }
 
             // 6. Parse the profile JSON the installer wrote to versions/<profileId>/<profileId>.json.
             val generatedId = findGeneratedProfile(kind, mcVersion, loaderVersion, runStartedAt)
                 ?: throw IOException(
-                    "$label kurulumu profil JSON'u oluşturmadı (beklenen: versions/" +
-                        "${profileId(kind, mcVersion, loaderVersion)}/...)",
+                    Loc.t(
+                        "$label kurulumu profil JSON'u oluşturmadı (beklenen: versions/" +
+                            "${profileId(kind, mcVersion, loaderVersion)}/...)",
+                        "$label installation did not create a profile JSON (expected: versions/" +
+                            "${profileId(kind, mcVersion, loaderVersion)}/...)",
+                    ),
                 )
             val profileFile = File(File(paths.versionsDir, generatedId), "$generatedId.json")
             val profile = json.parseToJsonElement(profileFile.readText()).jsonObject
             val mainClass = profile["mainClass"].asString()?.takeIf { it.isNotBlank() }
-                ?: throw IOException("$label profilinde mainClass yok: $profileFile")
+                ?: throw IOException(Loc.t("$label profilinde mainClass yok: $profileFile", "No mainClass in $label profile: $profileFile"))
             val inheritsFrom = profile["inheritsFrom"].asString()?.takeIf { it.isNotBlank() } ?: mcVersion
 
-            onProgress("$label kütüphaneleri denetleniyor")
+            onProgress(Loc.t("$label kütüphaneleri denetleniyor", "Checking $label libraries"))
             val profileLibraries = downloadProfileLibraries(profile, kind, onProgress)
 
             val arguments = profile["arguments"] as? JsonObject
@@ -338,18 +372,67 @@ class ForgeInstaller(
             )
 
             val effectiveVersion = loaderVersionFromProfileId(kind, mcVersion, generatedId, loaderVersion)
-            onProgress("$label $effectiveVersion hazır")
+            onProgress(Loc.t("$label $effectiveVersion hazır", "$label $effectiveVersion ready"))
             Result.success(effectiveVersion)
+        } catch (e: CancellationException) {
+            android.util.Log.i("ForgeInstaller", "${loaderLabel(kind)} install cancelled")
+            onProgress(Loc.t("Kurulum durduruldu", "Installation stopped"))
+            throw e
         } catch (e: Exception) {
-            val message = if (e is CancellationException) {
-                "Kurulum durduruldu"
-            } else {
-                e.message ?: "${loaderLabel(kind)} kurulumu başarısız"
-            }
+            val message = e.message ?: Loc.t("${loaderLabel(kind)} kurulumu başarısız", "${loaderLabel(kind)} installation failed")
             android.util.Log.e("ForgeInstaller", "${loaderLabel(kind)} install failed: $message", e)
             onProgress(message)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Stops the installer and any processor JVMs it spawned. Linux keeps the
+     * parent/child links in `/proc/<pid>/stat`; descendants are killed too so
+     * nothing keeps running (or holds the log pipe) after a cancel/timeout.
+     */
+    private fun teardownProcess(process: Process) {
+        val rootPid = processPid(process)
+        val descendants = if (rootPid != null) descendantPids(rootPid) else emptyList()
+        runCatching { process.destroy() }
+        if (!runCatching { process.waitFor(1500, TimeUnit.MILLISECONDS) }.getOrDefault(false)) {
+            runCatching { process.destroyForcibly() }
+            runCatching { process.waitFor(1500, TimeUnit.MILLISECONDS) }
+        }
+        for (pid in descendants.asReversed()) runCatching { android.system.Os.kill(pid, 9) }
+        if (rootPid != null && process.isAlive) runCatching { android.system.Os.kill(rootPid, 9) }
+    }
+
+    private fun processPid(process: Process): Int? = runCatching {
+        val method = process.javaClass.getMethod("pid")
+        (method.invoke(process) as? Number)?.toInt()
+    }.getOrNull()
+
+    private fun descendantPids(rootPid: Int): List<Int> {
+        val parentOf = HashMap<Int, Int>()
+        runCatching {
+            File("/proc").listFiles()?.forEach { dir ->
+                val pid = dir.name.toIntOrNull() ?: return@forEach
+                val stat = runCatching { File(dir, "stat").readText() }.getOrNull() ?: return@forEach
+                val close = stat.lastIndexOf(')')
+                if (close <= 0) return@forEach
+                val fields = stat.substring(close + 1).trim().split(Regex("\\s+"))
+                fields.getOrNull(1)?.toIntOrNull()?.let { parentOf[pid] = it }
+            }
+        }
+        val result = ArrayList<Int>()
+        val queue = ArrayDeque<Int>()
+        queue.add(rootPid)
+        while (queue.isNotEmpty()) {
+            val parent = queue.removeFirst()
+            for ((pid, ppid) in parentOf) {
+                if (ppid == parent && pid != rootPid && pid !in result) {
+                    result.add(pid)
+                    queue.add(pid)
+                }
+            }
+        }
+        return result
     }
 
     /**
@@ -434,11 +517,11 @@ class ForgeInstaller(
             if (!seen.add(path)) continue
             val dest = File(libRoot, path)
             if (!dest.canonicalPath.startsWith(libRootPath)) {
-                throw IOException("Kütüphane hedef dışına çıkıyor: $name")
+                throw IOException(Loc.t("Kütüphane hedef dışına çıkıyor: $name", "Library path escapes target: $name"))
             }
             pathsOut += path
             done++
-            onProgress("$label kütüphaneleri $done/${libraries.size}")
+            onProgress(Loc.t("$label kütüphaneleri $done/${libraries.size}", "$label libraries $done/${libraries.size}"))
             if (dest.isFile && dest.length() > 0L) continue
 
             val downloadUrl = artifact?.get("url").asString()?.takeIf { it.isNotBlank() }
@@ -447,7 +530,9 @@ class ForgeInstaller(
             if (downloadUrl == null) {
                 // Artifacts produced locally by the installer's processors have an empty URL;
                 // they must exist on disk after a successful installer run.
-                throw IOException("Kurulum sonrası kütüphane bulunamadı: $path")
+                throw IOException(
+                    Loc.t("Kurulum sonrası kütüphane bulunamadı: $path", "Library not found after installation: $path"),
+                )
             }
             NetFiles.download(downloadUrl, dest)
         }
@@ -613,7 +698,7 @@ class ForgeInstaller(
         val request = Request.Builder().url(url).header("User-Agent", Http.USER_AGENT).build()
         Http.client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}: $url")
-            return response.body?.string() ?: throw IOException("Boş yanıt: $url")
+            return response.body?.string() ?: throw IOException(Loc.t("Boş yanıt: $url", "Empty response: $url"))
         }
     }
 
@@ -634,7 +719,7 @@ class ForgeInstaller(
         private val XML_VERSION = Regex("<version>([^<]+)</version>")
 
         private const val MAX_LOG_LINES = 24
-        private const val INSTALL_TIMEOUT_MS = 5 * 60 * 1000L
+        private const val INSTALL_TIMEOUT_MS = 8 * 60 * 1000L
     }
 }
 

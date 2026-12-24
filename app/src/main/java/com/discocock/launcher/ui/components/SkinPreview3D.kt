@@ -741,13 +741,24 @@ private object SkinTextures {
         rect(tu, tv + 13, 16, 3, SHOE)       // shoes along the bottom 3 rows
     }
 
+    /** Bounds-checked decode: rejects giant images and downsamples before allocating pixels. */
+    private fun decodeBounded(file: File, maxDim: Int = 256): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { BitmapFactory.decodeFile(file.absolutePath, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth > maxDim || bounds.outHeight > maxDim) return null
+        var sample = 1
+        while (bounds.outWidth / sample > 128 || bounds.outHeight / sample > 128) sample *= 2
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
+    }
+
     /** Decodes [file] or falls back to [defaultSkin]. Returned bitmap is a fresh 64x64 ARGB_8888 copy. */
     fun loadSkin(file: File?): Bitmap {
-        val decoded = if (file != null && file.isFile) {
-            runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
-        } else {
-            null
-        }
+        val decoded = if (file != null && file.isFile) decodeBounded(file) else null
         if (decoded == null) return defaultSkin()
         return try {
             normalizeSkin(decoded)
@@ -804,7 +815,7 @@ private object SkinTextures {
     /** Decodes a cape PNG into the top-left of a 64x64 sheet, or returns null. */
     fun loadCape(file: File?): Bitmap? {
         if (file == null || !file.isFile) return null
-        val decoded = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull() ?: return null
+        val decoded = decodeBounded(file) ?: return null
         return try {
             val sw = decoded.width
             val sh = decoded.height
